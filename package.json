@@ -18,6 +18,9 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test test/*.test.js",
+    "test:smoke": "npm run build && node --test test/smoke/*.test.js",
+    "test:smoke:stdio": "npm run build && node --test test/smoke/stdio.test.js",
+    "test:smoke:http": "npm run build && node --test test/smoke/http.test.js",
     "start": "node dist/index.js",
     "dev": "tsc --watch"
   },
