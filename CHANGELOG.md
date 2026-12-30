@@ -5,6 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-30
+
+### Added
+- Pluggable grammar engines: `GRAMMAR_ENGINE` selects the default engine
+  (`languagetool`, `grammalecte`, `grammaria`), and the existing tools accept an
+  optional per-call `engine` parameter. Tool names and response schema stay compatible
+- Grammalecte adapter: calls `POST /gc_text/fr` on a Grammalecte server
+  (`GRAMMALECTE_URL`), maps grammar and spelling errors, normalizes CRLF and converts
+  code-point offsets to UTF-16
+- Grammaria adapter: manages a `grammaria serve` child process (`GRAMMARIA_BIN`,
+  `GRAMMARIA_DATA`), sends byte-length framed requests, reuses the process, restarts
+  it after crashes and stops it on shutdown
+- Markdown masking (`maskMarkdown`) for engines without AnnotatedText support:
+  markup is blanked at identical offsets and matches inside markup are dropped
+- `engine` field in `structuredContent` (additive; `schemaVersion` remains `1.0`)
+- Dockerfile: bundles Grammaria 0.2.1 (`/usr/local/bin/grammaria`) and its French
+  data (`/opt/grammaria/fr`) built from the dependency-free crates.io source; image
+  env defaults `GRAMMAR_ENGINE=languagetool`, `GRAMMARIA_BIN` and `GRAMMARIA_DATA`
+  point at the bundled files
+- Tests for LanguageTool regression, Grammalecte HTTP mapping, Grammaria framed
+  protocol and crash recovery, markdown masking, Dockerfile/README consistency, and
+  MCP tool routing
+
+### Changed
+- LanguageTool client moved from `src/services/languagetool.ts` to
+  `src/engines/languagetool.ts`; shared normalization lives in
+  `src/services/normalize.ts`
+- Grammalecte and Grammaria are French-only (`language: "auto"` resolves to `fr`) and
+  reject non-default `picky` / `disabled_rules` / `enabled_rules` with a clear error
+
 ## [1.2.0] - 2026-11-24
 
 Fork release. Everything below was added on top of upstream 1.1.0, which is where

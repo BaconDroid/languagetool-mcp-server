@@ -74,6 +74,10 @@ Health check: `curl http://localhost:8010/v2/languages`
 | ------------------------- | ---------------------------------------- | ----------------------------------- |
 | `LANGUAGETOOL_URL`          | `http://127.0.0.1:8010/v2`                | LanguageTool API URL                |
 | `LANGUAGETOOL_CHAR_LIMIT`   | `40000`                                  | Max characters per check            |
+| `GRAMMAR_ENGINE`            | `languagetool`                           | Default engine (`languagetool`, `grammalecte`, `grammaria`) |
+| `GRAMMALECTE_URL`           | `http://127.0.0.1:8080`                  | Grammalecte server URL (external service) |
+| `GRAMMARIA_BIN`             | `/usr/local/bin/grammaria`               | Bundled Grammaria binary            |
+| `GRAMMARIA_DATA`            | `/opt/grammaria/fr`                      | Bundled Grammaria French data directory |
 | `TRANSPORT`                 | `stdio`                                    | `stdio` or `http`                     |
 | `PORT`                      | `3456`                                   | Port for HTTP transport             |
 | `Java_Xms`                  | `512m`                                   | Java heap min                       |
@@ -109,8 +113,68 @@ npm run build
 | `LANGUAGETOOL_CHAR_LIMIT`   | No                 | Max characters per request                          | `40000`                                  |
 | `LT_USERNAME`               | Pro API only       | LanguageTool username (email)                       | -                                        |
 | `LT_API_KEY`                | Pro API only       | API key from account settings                       | -                                        |
+| `GRAMMAR_ENGINE`            | No                 | Default engine: `languagetool`, `grammalecte` or `grammaria` | `languagetool`                  |
+| `GRAMMALECTE_URL`           | No                 | Base URL of a running Grammalecte server            | `http://127.0.0.1:8080`                  |
+| `GRAMMARIA_BIN`             | No                 | Grammaria (`grammaria-rc`) binary used for `serve`  | `grammaria`                              |
+| `GRAMMARIA_DATA`            | No                 | Language data directory passed as `--data`          | binary default                           |
 | `TRANSPORT`                 | No                 | `stdio` (default) or `http`                           | `stdio`                                    |
 | `PORT`                      | No                 | Port for HTTP transport                             | `3456`                                   |
+
+---
+
+## Grammar engines
+
+The three tools keep their `lt_*` names for compatibility, but they can run against
+different grammar checkers. Pick the default for the server process with
+`GRAMMAR_ENGINE`, or override it per call with the optional `engine` tool parameter.
+
+| Engine | `engine` value | Languages | Backend |
+| ------ | -------------- | --------- | ------- |
+| LanguageTool (default) | `languagetool` | API-dependent, `language: "auto"` detects | HTTP API (`LANGUAGETOOL_URL`) |
+| Grammalecte | `grammalecte` | French only (`auto` resolves to `fr`) | HTTP server (`GRAMMALECTE_URL`) |
+| Grammaria | `grammaria` | French only (`auto` resolves to `fr`) | `grammaria serve` child process (`GRAMMARIA_BIN`, `GRAMMARIA_DATA`) |
+
+Capabilities differ per engine:
+
+- **Grammalecte / Grammaria** do not support `picky`, `disabled_rules` or
+  `enabled_rules`; passing non-default values returns an error. Language codes other
+  than `auto`, `fr` and `fr-*` are rejected.
+- `format: "markdown"` works on all engines. LanguageTool receives AnnotatedText;
+  for Grammalecte and Grammaria, Markdown markup is blanked with spaces at identical
+  offsets and matches inside markup are dropped.
+- `structuredContent` includes an additive `engine` field (e.g. `"grammalecte"`);
+  `schemaVersion` stays `1.0`.
+
+### Grammalecte
+
+Run the Grammalecte server (Python 3.7+, from the official Grammalecte distribution):
+
+```bash
+python3 grammalecte-server.py --host 127.0.0.1 --port 8080
+```
+
+The adapter calls `POST /gc_text/fr`. Start the MCP server with
+`GRAMMAR_ENGINE=grammalecte` (or pass `engine: "grammalecte"` per call).
+
+### Grammaria
+
+The all-in-one Docker image already bundles the `grammaria` 0.2.1 binary
+(`/usr/local/bin/grammaria`) and its French data (`/opt/grammaria/fr`), so no extra
+container is needed there - set `GRAMMAR_ENGINE=grammaria` or pass
+`engine: "grammaria"` per call.
+
+For standalone installs, install the `grammaria` binary from
+[`grammaria-rc`](https://github.com/WillIsback/grammaria-rc) (or `cargo install grammaria`)
+and point `GRAMMARIA_DATA` at its French data directory (`assets/fr`, containing `lt/`
+and `grammaria/`):
+
+```bash
+GRAMMAR_ENGINE=grammaria GRAMMARIA_BIN=grammaria GRAMMARIA_DATA=/path/to/assets/fr \
+  node dist/index.js
+```
+
+The MCP server spawns `grammaria serve --data DIR` on the first check, reuses the
+process for later checks, restarts it if it exits, and stops it on shutdown.
 
 ---
 
@@ -136,8 +200,9 @@ The 3 official community Docker images referenced by LanguageTool:
 
 - `src/constants.ts`: `LT_API_URL` now reads from `LANGUAGETOOL_URL` env var (default: Pro API)
 - `src/constants.ts`: `CHARACTER_LIMIT` now reads from `LANGUAGETOOL_CHAR_LIMIT` env var
-- `src/services/languagetool.ts`: `getCredentials()` returns `null` instead of throwing when credentials are missing
-- `src/services/languagetool.ts`: `ltPost()` only sends auth params when credentials are present
+- `src/engines/languagetool.ts`: `getCredentials()` returns `null` instead of throwing when credentials are missing
+- `src/engines/languagetool.ts`: `ltPost()` only sends auth params when credentials are present
+- `src/engines/`: pluggable backends for LanguageTool, Grammalecte and Grammaria (see [Grammar engines](#grammar-engines))
 
 ---
 
@@ -230,15 +295,19 @@ Full text check with categorized suggestions and corrections.
 **Parameters:**
 - `text` — text to check (max. 40,000 characters)
 - `language` — language code (`de-DE`, `en-US`, …) or `auto` (default)
-- `picky` — stricter checking with more style hints (default: `false`)
-- `disabled_rules` — rule IDs to ignore
-- `enabled_rules` — additional rule IDs to enable
+- `picky` - stricter checking with more style hints (default: `false`)
+- `disabled_rules` - rule IDs to ignore
+- `enabled_rules` - additional rule IDs to enable
+- `format` - `plain` (default) or `markdown` (markup is skipped)
+- `engine` - optional per-call override: `languagetool`, `grammalecte` or `grammaria`
 
 ### `lt_check_text_summary`
-Compact one-line summary without individual details — useful for quick checks.
+Compact one-line summary without individual details - useful for quick checks.
+Accepts the same `language`, `picky`, `format` and `engine` parameters as `lt_check_text`.
 
 ### `lt_list_languages`
-All supported languages with language codes. Optionally filterable via `filter` parameter.
+All supported languages of the selected engine with language codes. Optionally filterable
+via `filter` and selectable via `engine`.
 
 ---
 

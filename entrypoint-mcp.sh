@@ -3,12 +3,10 @@ set -e
 
 echo "[mcp] Starting LanguageTool + MCP all-in-one"
 
-# --- Start MCP server in HTTP mode (background) ---
 echo "[mcp] Starting MCP server on port 3456..."
 TRANSPORT=http PORT=3456 node /app/dist/index.js &
 MCP_PID=$!
 
-# --- Run LanguageTool Java server (foreground, exec) ---
 config_injected=false
 
 for varname in ${!langtool_*}; do
@@ -29,7 +27,6 @@ if [ "$config_injected" = true ]; then
   cat /LanguageTool/config.properties
 fi
 
-# Defaults must stay in sync with the ENV defaults in the Dockerfile (Java_Xms / Java_Xmx)
 Xms=${Java_Xms:-512m}
 Xmx=${Java_Xmx:-2g}
 

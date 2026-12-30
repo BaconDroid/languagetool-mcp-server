@@ -1,9 +1,9 @@
 # =============================================================================
 # languagetool-mcp-server - All-in-one Image
-# LanguageTool server + MCP server (stdio) in a single container
+# LanguageTool server + MCP server (stdio) + bundled Grammaria engine
 # =============================================================================
 # Base: erikvl87/languagetool (Community Apps, shell entrypoint)
-# Adds: Node.js 18 + MCP server (TypeScript)
+# Adds: Node.js + MCP server (TypeScript) + Grammaria (grammaria serve)
 # =============================================================================
 
 # --- Stage 1: Build MCP server ---
@@ -15,7 +15,19 @@ COPY tsconfig.json ./
 COPY src/ ./src/
 RUN npm run build
 
-# --- Stage 2: Final image ---
+# --- Stage 2: Build Grammaria (French engine, no crate dependencies) ---
+FROM rust:1.82-alpine AS grammaria-builder
+RUN apk add --no-cache curl tar
+WORKDIR /build
+ARG GRAMMARIA_VERSION=0.2.1
+RUN curl -fsSL -A "languagetool-mcp-server-image" \
+      "https://crates.io/api/v1/crates/grammaria/${GRAMMARIA_VERSION}/download" -o grammaria.crate \
+ && tar -xzf grammaria.crate \
+ && mv "grammaria-${GRAMMARIA_VERSION}" src \
+ && cd src \
+ && cargo build --release --locked --bin grammaria
+
+# --- Stage 3: Final image ---
 FROM erikvl87/languagetool:latest
 
 USER root
@@ -34,11 +46,19 @@ RUN cd /app && npm install --production && npm cache clean --force
 COPY entrypoint-mcp.sh /entrypoint-mcp.sh
 RUN chmod +x /entrypoint-mcp.sh
 
+# Copy bundled Grammaria engine and its French data
+COPY --from=grammaria-builder /build/src/target/release/grammaria /usr/local/bin/grammaria
+COPY --from=grammaria-builder /build/src/assets/fr /opt/grammaria/fr
+COPY --from=grammaria-builder /build/src/LICENSE /build/src/THIRD_PARTY_LICENSES.md /opt/grammaria/
+
 USER languagetool
 
 # Default env vars
 ENV LANGUAGETOOL_URL="http://127.0.0.1:8010/v2" \
     LANGUAGETOOL_CHAR_LIMIT="40000" \
+    GRAMMAR_ENGINE="languagetool" \
+    GRAMMARIA_BIN="/usr/local/bin/grammaria" \
+    GRAMMARIA_DATA="/opt/grammaria/fr" \
     Java_Xms="512m" \
     Java_Xmx="2g"
 

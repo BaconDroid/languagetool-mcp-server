@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { listLanguages } from '../services/languagetool.js';
+import { getEngine } from '../engines/index.js';
 
 export function registerLanguageTools(server: McpServer): void {
 
@@ -8,7 +8,7 @@ export function registerLanguageTools(server: McpServer): void {
     'lt_list_languages',
     {
       title: 'Unterstützte Sprachen auflisten',
-      description: `Gibt alle Sprachen zurück, die LanguageTool unterstützt.
+      description: `Gibt alle Sprachen zurück, die die konfigurierte Grammatik-Engine (LanguageTool, Grammalecte, Grammaria) unterstützt.
 
 Nützlich, um den korrekten Sprachcode für lt_check_text herauszufinden.
 
@@ -19,6 +19,9 @@ Returns:
         filter: z.string()
           .optional()
           .describe('Optionaler Suchbegriff, um Ergebnisse zu filtern (z. B. "German", "de")'),
+        engine: z.enum(['languagetool', 'grammalecte', 'grammaria'])
+          .optional()
+          .describe('Engine für diese Abfrage (Standard: GRAMMAR_ENGINE bzw. "languagetool")'),
       }).strict(),
       annotations: {
         readOnlyHint: true,
@@ -27,9 +30,9 @@ Returns:
         openWorldHint: false,
       },
     },
-    async ({ filter }) => {
+    async ({ filter, engine: engineId }) => {
       try {
-        let languages = await listLanguages();
+        let languages = await getEngine(engineId).listLanguages();
 
         if (filter) {
           const f = filter.toLowerCase();

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { markdownToAnnotatedText } from '../dist/services/markdown.js';
+import { markdownToAnnotatedText, maskMarkdown, overlapsMaskedRegion } from '../dist/services/markdown.js';
 
 test('plain text is emitted as a single checked text part', () => {
   assert.deepEqual(markdownToAnnotatedText('Hello world.'), [{ text: 'Hello world.' }]);
@@ -82,4 +82,36 @@ test('no empty parts are emitted', () => {
     const value = 'text' in part ? part.text : part.markup;
     assert.ok(value.length > 0, `empty part in ${JSON.stringify(part)}`);
   }
+});
+
+test('maskMarkdown replaces markup with spaces and keeps offsets and newlines', () => {
+  const md = 'Use `foo` here.\n\n```js\nconst x = 1;\n```';
+  const { text, regions } = maskMarkdown(md);
+  assert.equal(text.length, md.length);
+  assert.equal(text.split('\n').length, md.split('\n').length);
+  assert.equal(text.slice(4, 9), '     ');
+  assert.ok(!text.includes('`foo`'));
+  assert.ok(text.includes('Use       here.\n\n'));
+  assert.equal(text.includes('const x = 1;'), false);
+  assert.deepEqual(regions[0], { start: 4, end: 9 });
+  for (const r of regions) {
+    assert.ok(r.start >= 0 && r.end <= md.length && r.start < r.end);
+  }
+});
+
+test('maskMarkdown exposes non-overlapping markup regions for links', () => {
+  const md = 'See [the docs](https://example.com) now.';
+  const { text, regions } = maskMarkdown(md);
+  assert.equal(text.length, md.length);
+  assert.ok(text.includes('the docs'));
+  assert.equal(overlapsMaskedRegion(text.indexOf('See'), 3, regions), false);
+  assert.equal(overlapsMaskedRegion(text.indexOf('the docs'), 8, regions), false);
+  assert.equal(overlapsMaskedRegion(md.indexOf('['), 1, regions), true);
+  assert.equal(overlapsMaskedRegion(md.indexOf(']('), 2, regions), true);
+});
+
+test('overlapsMaskedRegion treats zero-length matches as one character', () => {
+  assert.equal(overlapsMaskedRegion(3, 0, [{ start: 3, end: 5 }]), true);
+  assert.equal(overlapsMaskedRegion(2, 0, [{ start: 3, end: 5 }]), false);
+  assert.equal(overlapsMaskedRegion(5, 2, [{ start: 3, end: 5 }]), false);
 });

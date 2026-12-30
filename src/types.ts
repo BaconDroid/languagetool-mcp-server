@@ -1,4 +1,3 @@
-// LanguageTool API response types
 
 export interface LtMatch {
   message: string;
@@ -62,7 +61,6 @@ export interface LtLanguageEntry {
   longCode: string;
 }
 
-// Grouped issue types for better readability
 export type IssueCategory =
   | 'SPELLING'
   | 'GRAMMAR'
@@ -94,10 +92,34 @@ export interface CheckResult {
   hasCriticalIssues: boolean;
 }
 
-// Versioned schema for structuredContent in tool responses.
-// schemaVersion follows MAJOR.MINOR format independent of the package version.
-// Increment MAJOR on breaking changes (fields removed/renamed/type-changed),
-// increment MINOR when adding optional fields.
 export interface StructuredCheckResult extends CheckResult {
   schemaVersion: string;
+  engine?: EngineId;
+}
+
+export type EngineId = 'languagetool' | 'grammalecte' | 'grammaria';
+
+export interface EngineCapabilities {
+  languages: 'dynamic' | string[];
+  autoDetect: boolean;
+  picky: boolean;
+  ruleToggle: boolean;
+  markdown: boolean;
+}
+
+export interface CheckInput {
+  text: string;
+  language?: string;
+  picky?: boolean;
+  disabledRules?: string[];
+  enabledRules?: string[];
+  format?: 'plain' | 'markdown';
+}
+
+export interface Engine {
+  id: EngineId;
+  capabilities: EngineCapabilities;
+  check(input: CheckInput): Promise<CheckResult>;
+  listLanguages(): Promise<LtLanguageEntry[]>;
+  close?(): Promise<void>;
 }
