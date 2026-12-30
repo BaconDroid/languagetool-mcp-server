@@ -7,8 +7,6 @@ const LIMIT_KEY = 'LANGUAGETOOL_CHAR_LIMIT';
 
 let loadCount = 0;
 
-// constants.ts reads process.env at import time, so each case needs a fresh
-// module instance - the cache-busting query string provides that.
 async function loadConstants(env) {
   const saved = {};
   for (const [key, value] of Object.entries(env)) {
@@ -75,4 +73,23 @@ test('Dockerfile, entrypoint and README agree on the Java heap variables', async
   assert.ok(!readme.includes('JAVA_XMX'), 'README must not document the dead JAVA_XMX name');
   assert.ok(!dockerfile.includes('JAVA_XMS'), 'Dockerfile must not set the dead JAVA_XMS name');
   assert.ok(!dockerfile.includes('JAVA_XMX'), 'Dockerfile must not set the dead JAVA_XMX name');
+});
+
+test('Dockerfile bundles Grammaria at the paths the image env points to', () => {
+  const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+  const dockerfile = read('Dockerfile');
+  const readme = read('README.md');
+
+  assert.match(dockerfile, /FROM rust:1\.82-alpine AS grammaria-builder/);
+  assert.match(dockerfile, /crates\.io\/api\/v1\/crates\/grammaria\/\$\{GRAMMARIA_VERSION\}\/download/);
+  assert.match(dockerfile, /ARG GRAMMARIA_VERSION=0\.2\.1/);
+  assert.match(dockerfile, /ARG GRAMMARIA_SHA256=7e31526749fc139d9a07f10b249ab72cdf9a1fade5752fcadb81df0b1b62ea37/);
+  assert.match(dockerfile, /echo "\$\{GRAMMARIA_SHA256\}  grammaria\.crate" \| sha256sum -c -/);
+  assert.match(dockerfile, /COPY --from=grammaria-builder \/build\/src\/target\/release\/grammaria \/usr\/local\/bin\/grammaria/);
+  assert.match(dockerfile, /COPY --from=grammaria-builder \/build\/src\/assets\/fr \/opt\/grammaria\/fr/);
+  assert.match(dockerfile, /GRAMMAR_ENGINE="languagetool"/);
+  assert.match(dockerfile, /GRAMMARIA_BIN="\/usr\/local\/bin\/grammaria"/);
+  assert.match(dockerfile, /GRAMMARIA_DATA="\/opt\/grammaria\/fr"/);
+  assert.ok(readme.includes('`/usr/local/bin/grammaria`'), 'README must document the bundled binary path');
+  assert.ok(readme.includes('`/opt/grammaria/fr`'), 'README must document the bundled data path');
 });

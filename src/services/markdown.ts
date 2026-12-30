@@ -12,45 +12,23 @@ import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import type { Root, Node, Parent } from 'mdast';
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
 
 export type AnnotationPart =
   | { text: string }
   | { markup: string; interpretAs?: string };
 
-// ---------------------------------------------------------------------------
-// Internal types
-// ---------------------------------------------------------------------------
 
-/**
- * A region of the source markdown string that should be treated as markup
- * (i.e. not spell-checked). start is inclusive, end is exclusive (0-based
- * character offsets into the original string).
- */
 interface MarkupRegion {
   start: number;
   end: number;
   interpretAs?: string;
 }
 
-// ---------------------------------------------------------------------------
-// MarkdownParser interface (adapter contract)
-// ---------------------------------------------------------------------------
 
-/**
- * Adapter interface for the markdown parser. Allows dependency injection in
- * markdownToAnnotatedText and makes the implementation swappable without
- * touching the public API.
- */
 interface MarkdownParser {
   extractMarkupRegions(markdown: string): MarkupRegion[];
 }
 
-// ---------------------------------------------------------------------------
-// RemarkMarkdownParser – concrete adapter using unified + remark-parse
-// ---------------------------------------------------------------------------
 
 class RemarkMarkdownParser implements MarkdownParser {
   private readonly processor = unified().use(remarkParse).use(remarkGfm);
@@ -62,20 +40,13 @@ class RemarkMarkdownParser implements MarkdownParser {
     return regions;
   }
 
-  // -------------------------------------------------------------------------
-  // Tree traversal
-  // -------------------------------------------------------------------------
 
   private visitNode(node: Node, markdown: string, regions: MarkupRegion[]): void {
     switch (node.type) {
-      // Entire node becomes markup ─ not checked
       case 'code':
         this.addWholeNode(node, regions, '\n');
         break;
 
-      // Inline elements: use 'X' as placeholder so LT treats them as a word.
-      // Using '' would collapse surrounding spaces and trigger false positives
-      // like "unnecessary space before (…)".
       case 'inlineCode':
       case 'image':
       case 'imageReference':
@@ -84,21 +55,15 @@ class RemarkMarkdownParser implements MarkdownParser {
 
       case 'html':
       case 'definition':
-      // GFM tables: pipe chars, alignment and separator rows create too much
-      // noise for LanguageTool. Mark the entire table as markup.
       case 'table':
         this.addWholeNode(node, regions, '');
         break;
 
-      // Links: syntax parts are markup, link text is kept for checking
       case 'link':
       case 'linkReference':
         this.visitLinkNode(node as Node & Parent, regions);
         break;
 
-      // List items: mark the bullet/number marker (e.g. "- ", "* ", "1. ")
-      // as markup so LT does not interpret hyphens as dashes or flags them
-      // as unnecessary punctuation.
       case 'listItem': {
         const listItem = node as Node & Parent;
         const pos = listItem.position;
@@ -116,8 +81,6 @@ class RemarkMarkdownParser implements MarkdownParser {
         break;
       }
 
-      // All other nodes: recurse into children, no markup region for the node
-      // itself (e.g. paragraph, heading, emphasis, strong, blockquote, etc.)
       default:
         if ('children' in node) {
           for (const child of (node as Parent).children) {
@@ -128,9 +91,6 @@ class RemarkMarkdownParser implements MarkdownParser {
     }
   }
 
-  // -------------------------------------------------------------------------
-  // Helper: mark an entire node as a single markup region
-  // -------------------------------------------------------------------------
 
   private addWholeNode(
     node: Node,
@@ -145,20 +105,6 @@ class RemarkMarkdownParser implements MarkdownParser {
     regions.push({ start, end, interpretAs });
   }
 
-  // -------------------------------------------------------------------------
-  // Helper: handle link / linkReference nodes
-  //
-  // Structure in source:   [link text](url)
-  //                         ^         ^    ^
-  //                         |         |    node.end
-  //                         |         firstChild.end / lastChild.end
-  //                         node.start
-  //
-  // We emit:
-  //   markup  "[" (from node.start to firstChild.start)
-  //   <recurse children>
-  //   markup  "](url)" (from lastChild.end to node.end)
-  // -------------------------------------------------------------------------
 
   private visitLinkNode(node: Node & Parent, regions: MarkupRegion[]): void {
     const pos = node.position;
@@ -170,7 +116,6 @@ class RemarkMarkdownParser implements MarkdownParser {
     const children = node.children;
 
     if (children.length === 0) {
-      // No children (e.g. empty link) – treat entire node as markup
       regions.push({ start: nodeStart, end: nodeEnd, interpretAs: '' });
       return;
     }
@@ -182,31 +127,24 @@ class RemarkMarkdownParser implements MarkdownParser {
     const lastChildEnd = lastChild.position?.end.offset;
 
     if (firstChildStart == null || lastChildEnd == null) {
-      // Fallback: mark whole node as markup if offsets are unavailable
       regions.push({ start: nodeStart, end: nodeEnd, interpretAs: '' });
       return;
     }
 
-    // Opening bracket + anything before the first child's text
     if (firstChildStart > nodeStart) {
       regions.push({ start: nodeStart, end: firstChildStart });
     }
 
-    // Recurse into children so nested markup is handled correctly
     for (const child of children) {
       this.visitNode(child, '', regions);
     }
 
-    // Closing part: "](url)" or "]" etc.
     if (nodeEnd > lastChildEnd) {
       regions.push({ start: lastChildEnd, end: nodeEnd });
     }
   }
 }
 
-// ---------------------------------------------------------------------------
-// Public function
-// ---------------------------------------------------------------------------
 
 const defaultParser: MarkdownParser = new RemarkMarkdownParser();
 
@@ -221,28 +159,64 @@ const defaultParser: MarkdownParser = new RemarkMarkdownParser();
  * @param parser   - Optional parser adapter (defaults to RemarkMarkdownParser).
  *                   Inject a custom implementation in tests or to swap parsers.
  */
+export interface MaskedRegion {
+  start: number;
+  end: number;
+}
+
+export interface MaskedMarkdown {
+  text: string;
+  regions: MaskedRegion[];
+}
+
+export function maskMarkdown(
+  markdown: string,
+  parser: MarkdownParser = defaultParser,
+): MaskedMarkdown {
+  const regions: MaskedRegion[] = [];
+  let pos = 0;
+  for (const region of [...parser.extractMarkupRegions(markdown)].sort((a, b) => a.start - b.start)) {
+    if (region.start < pos) continue;
+    regions.push({ start: region.start, end: region.end });
+    pos = region.end;
+  }
+
+  const chars = markdown.split('');
+  for (const region of regions) {
+    for (let i = region.start; i < region.end; i++) {
+      if (chars[i] !== '\n') chars[i] = ' ';
+    }
+  }
+  return { text: chars.join(''), regions };
+}
+
+export function overlapsMaskedRegion(
+  offset: number,
+  length: number,
+  regions: MaskedRegion[],
+): boolean {
+  const end = offset + Math.max(length, 1);
+  return regions.some((r) => offset < r.end && end > r.start);
+}
+
 export function markdownToAnnotatedText(
   markdown: string,
   parser: MarkdownParser = defaultParser,
 ): AnnotationPart[] {
   const regions = parser.extractMarkupRegions(markdown);
 
-  // Sort regions by start position (ascending)
   const sorted = [...regions].sort((a, b) => a.start - b.start);
 
   const parts: AnnotationPart[] = [];
   let pos = 0;
 
   for (const region of sorted) {
-    // Skip regions that start before the current cursor (overlap / duplicate)
     if (region.start < pos) continue;
 
-    // Plain text segment before this markup region
     if (region.start > pos) {
       parts.push({ text: markdown.slice(pos, region.start) });
     }
 
-    // Markup region
     const markupStr = markdown.slice(region.start, region.end);
     const part: { markup: string; interpretAs?: string } = { markup: markupStr };
     if (region.interpretAs !== undefined) {
@@ -253,12 +227,10 @@ export function markdownToAnnotatedText(
     pos = region.end;
   }
 
-  // Remaining text after the last markup region
   if (pos < markdown.length) {
     parts.push({ text: markdown.slice(pos) });
   }
 
-  // Filter out empty parts that contribute nothing
   return parts.filter((p) =>
     'text' in p ? p.text.length > 0 : p.markup.length > 0,
   );

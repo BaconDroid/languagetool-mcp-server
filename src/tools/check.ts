@@ -1,15 +1,11 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { checkText } from '../services/languagetool.js';
-import { markdownToAnnotatedText } from '../services/markdown.js';
+import { getEngine } from '../engines/index.js';
 import { CATEGORY_LABELS } from '../constants.js';
 import type { CheckResult, FormattedMatch, IssueCategory, StructuredCheckResult } from '../types.js';
 
 const SCHEMA_VERSION = '1.0';
 
-// ---------------------------------------------------------------------------
-// Markdown formatter
-// ---------------------------------------------------------------------------
 
 function formatResultMarkdown(result: CheckResult, inputText: string): string {
   const lines: string[] = [];
@@ -30,7 +26,6 @@ function formatResultMarkdown(result: CheckResult, inputText: string): string {
     return lines.join('\n');
   }
 
-  // Summary table
   lines.push('### Übersicht nach Kategorie');
   lines.push('');
   const categories = Object.entries(result.matchesByCategory) as [IssueCategory, number][];
@@ -41,14 +36,12 @@ function formatResultMarkdown(result: CheckResult, inputText: string): string {
   }
   lines.push('');
 
-  // Group matches by category
   const grouped = new Map<IssueCategory, FormattedMatch[]>();
   for (const m of result.matches) {
     if (!grouped.has(m.category)) grouped.set(m.category, []);
     grouped.get(m.category)!.push(m);
   }
 
-  // Category order
   const order: IssueCategory[] = ['SPELLING', 'GRAMMAR', 'PUNCTUATION', 'STYLE', 'TYPOGRAPHY', 'OTHER'];
 
   for (const cat of order) {
@@ -73,19 +66,15 @@ function formatResultMarkdown(result: CheckResult, inputText: string): string {
   return lines.join('\n');
 }
 
-// ---------------------------------------------------------------------------
-// Tool registration
-// ---------------------------------------------------------------------------
 
 export function registerCheckTools(server: McpServer): void {
 
-  // --- lt_check_text --------------------------------------------------------
 
   server.registerTool(
     'lt_check_text',
     {
       title: 'Text auf Fehler prüfen',
-      description: `Prüft einen Text über die LanguageTool Pro API auf Rechtschreibfehler, Grammatikfehler, Stilprobleme und typografische Fehler.
+      description: `Prüft einen Text über die konfigurierte Grammatik-Engine (LanguageTool, Grammalecte, Grammaria) auf Rechtschreibfehler, Grammatikfehler, Stilprobleme und typografische Fehler.
 
 Erkennt die Sprache automatisch (z. B. Deutsch, Englisch, Französisch) und gibt kategorisierte Hinweise mit Korrekturvorschlägen zurück.
 
@@ -95,6 +84,8 @@ Args:
   - picky (boolean): Aktiviert strengere Prüfung mit mehr Stil-Hinweisen (Standard: false)
   - disabled_rules (string[]): Liste von Regel-IDs, die ignoriert werden sollen (z. B. ["WHITESPACE_RULE"])
   - enabled_rules (string[]): Liste zusätzlicher Regel-IDs, die aktiviert werden sollen
+  - format (string): "plain" oder "markdown"
+  - engine (string): Optional "languagetool", "grammalecte" oder "grammaria" (Standard: GRAMMAR_ENGINE)
 
 Returns:
   Markdown-formatierter Bericht mit:
@@ -127,6 +118,9 @@ Beispiele:
         format: z.enum(['plain', 'markdown'])
           .default('plain')
           .describe('Textformat: "plain" für reinen Text, "markdown" für Markdown (Markup-Elemente wie Code-Blöcke, Links und Formatierungen werden bei der Prüfung übersprungen)'),
+        engine: z.enum(['languagetool', 'grammalecte', 'grammaria'])
+          .optional()
+          .describe('Engine für diese Prüfung (Standard: GRAMMAR_ENGINE bzw. "languagetool")'),
       }).strict(),
       annotations: {
         readOnlyHint: true,
@@ -135,17 +129,19 @@ Beispiele:
         openWorldHint: true,
       },
     },
-    async ({ text, language, picky, disabled_rules, enabled_rules, format }) => {
+    async ({ text, language, picky, disabled_rules, enabled_rules, format, engine: engineId }) => {
       try {
-        const annotatedText = format === 'markdown'
-          ? markdownToAnnotatedText(text)
-          : undefined;
-        const effectiveDisabledRules = format === 'markdown'
-          ? [...new Set(['WHITESPACE_RULE', ...disabled_rules])]
-          : disabled_rules;
-        const result = await checkText(text, language, false, picky, effectiveDisabledRules, enabled_rules, annotatedText);
+        const engine = getEngine(engineId);
+        const result = await engine.check({
+          text,
+          language,
+          picky,
+          disabledRules: disabled_rules,
+          enabledRules: enabled_rules,
+          format,
+        });
         const markdown = formatResultMarkdown(result, text);
-        const structured: StructuredCheckResult = { ...result, schemaVersion: SCHEMA_VERSION };
+        const structured: StructuredCheckResult = { ...result, schemaVersion: SCHEMA_VERSION, engine: engine.id };
         return {
           content: [{ type: 'text', text: markdown }],
           structuredContent: structured,
@@ -160,7 +156,6 @@ Beispiele:
     }
   );
 
-  // --- lt_check_text_summary (kurze Zusammenfassung ohne Details) -----------
 
   server.registerTool(
     'lt_check_text_summary',
@@ -191,6 +186,9 @@ Returns:
         format: z.enum(['plain', 'markdown'])
           .default('plain')
           .describe('Textformat: "plain" für reinen Text, "markdown" für Markdown'),
+        engine: z.enum(['languagetool', 'grammalecte', 'grammaria'])
+          .optional()
+          .describe('Engine für diese Prüfung (Standard: GRAMMAR_ENGINE bzw. "languagetool")'),
       }).strict(),
       annotations: {
         readOnlyHint: true,
@@ -199,15 +197,19 @@ Returns:
         openWorldHint: true,
       },
     },
-    async ({ text, language, picky, format }) => {
+    async ({ text, language, picky, format, engine: engineId }) => {
       try {
-        const annotatedText = format === 'markdown'
-          ? markdownToAnnotatedText(text)
-          : undefined;
-        const effectiveDisabledRules = format === 'markdown' ? ['WHITESPACE_RULE'] : [];
-        const result = await checkText(text, language, false, picky, effectiveDisabledRules, [], annotatedText);
+        const engine = getEngine(engineId);
+        const result = await engine.check({
+          text,
+          language,
+          picky,
+          disabledRules: [],
+          enabledRules: [],
+          format,
+        });
 
-        const structured: StructuredCheckResult = { ...result, schemaVersion: SCHEMA_VERSION };
+        const structured: StructuredCheckResult = { ...result, schemaVersion: SCHEMA_VERSION, engine: engine.id };
 
         if (result.totalMatches === 0) {
           return {

@@ -5,10 +5,8 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createServer } from 'http';
 import { registerCheckTools } from './tools/check.js';
 import { registerLanguageTools } from './tools/languages.js';
+import { closeEngines } from './engines/index.js';
 
-// ---------------------------------------------------------------------------
-// Server Setup
-// ---------------------------------------------------------------------------
 
 const server = new McpServer({
   name: 'languagetool-mcp-server',
@@ -18,15 +16,20 @@ const server = new McpServer({
 registerCheckTools(server);
 registerLanguageTools(server);
 
-// ---------------------------------------------------------------------------
-// Transport: stdio (Standard) oder HTTP
-// ---------------------------------------------------------------------------
+
+function shutdown(): void {
+  void closeEngines().finally(() => process.exit(0));
+}
 
 async function runStdio(): Promise<void> {
   const transport = new StdioServerTransport();
   await server.connect(transport);
+  process.stdin.on('end', shutdown);
   console.error('LanguageTool MCP Server läuft (stdio)');
 }
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
 
 async function runHttp(): Promise<void> {
   const port = parseInt(process.env.PORT ?? '3456');
@@ -64,9 +67,6 @@ async function runHttp(): Promise<void> {
   });
 }
 
-// ---------------------------------------------------------------------------
-// Start
-// ---------------------------------------------------------------------------
 
 const transport = process.env.TRANSPORT ?? 'stdio';
 
