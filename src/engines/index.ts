@@ -14,6 +14,11 @@ export function parseEngineId(value: string): EngineId {
   );
 }
 
+function parsePositiveInt(value: string | undefined, fallback: number): number {
+  const parsed = Number.parseInt(value ?? '', 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
 export function createEngine(
   id: EngineId,
   env: NodeJS.ProcessEnv = process.env,
@@ -29,6 +34,7 @@ export function createEngine(
       return createGrammariaEngine({
         bin: env.GRAMMARIA_BIN || 'grammaria',
         data: env.GRAMMARIA_DATA || undefined,
+        timeoutMs: parsePositiveInt(env.GRAMMARIA_TIMEOUT_MS, 30000),
       });
   }
 }

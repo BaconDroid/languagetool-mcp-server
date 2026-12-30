@@ -85,34 +85,46 @@ function rejectUnsupported(input: CheckInput): void {
   }
 }
 
+function splitLines(text: string): { lines: string[]; starts: number[] } {
+  const lines: string[] = [];
+  const starts: number[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\r' || ch === '\n') {
+      lines.push(text.slice(start, i));
+      starts.push(start);
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      start = i + 1;
+    }
+  }
+  lines.push(text.slice(start));
+  starts.push(start);
+  return { lines, starts };
+}
+
 function mapParagraphs(
   payload: GmResponse,
-  checkedText: string,
-  displayLines: string[],
+  maskedText: string,
+  originalLines: string[],
+  originalStarts: number[],
   regions: MaskedRegion[],
 ): RawMatch[] {
-  const lines = checkedText.split('\n');
-  const lineStartCodePoints: number[] = [];
-  let codePointOffset = 0;
-  for (const line of lines) {
-    lineStartCodePoints.push(codePointOffset);
-    codePointOffset += Array.from(line).length + 1;
-  }
-
+  const maskedLines = splitLines(maskedText).lines;
   const matches: RawMatch[] = [];
 
   for (const paragraph of payload.data ?? []) {
     const lineIndex = (paragraph.iParagraph ?? 0) - 1;
-    if (lineIndex < 0 || lineIndex >= lines.length) continue;
+    if (lineIndex < 0 || lineIndex >= maskedLines.length) continue;
 
-    const line = lines[lineIndex];
-    const displayLine = displayLines[lineIndex] ?? line;
-    const lineStart = lineStartCodePoints[lineIndex];
+    const line = maskedLines[lineIndex];
+    const displayLine = originalLines[lineIndex] ?? line;
+    const lineStart = originalStarts[lineIndex] ?? 0;
 
     for (const err of paragraph.lGrammarErrors ?? []) {
       const startWithin = toUtf16Index(line, err.nStart);
       const endWithin = toUtf16Index(line, err.nEnd);
-      const offset = toUtf16Index(checkedText, lineStart + err.nStart);
+      const offset = lineStart + startWithin;
       const length = Math.max(0, endWithin - startWithin);
       if (overlapsMaskedRegion(offset, length, regions)) continue;
 
@@ -133,7 +145,7 @@ function mapParagraphs(
     for (const err of paragraph.lSpellingErrors ?? []) {
       const startWithin = toUtf16Index(line, err.nStart);
       const endWithin = toUtf16Index(line, err.nEnd);
-      const offset = toUtf16Index(checkedText, lineStart + err.nStart);
+      const offset = lineStart + startWithin;
       const length = Math.max(0, endWithin - startWithin);
       if (overlapsMaskedRegion(offset, length, regions)) continue;
 
@@ -159,17 +171,18 @@ async function check(input: CheckInput, config: GrammalecteConfig): Promise<Chec
   rejectUnsupported(input);
   const languageCode = resolveFrenchLanguage(input.language, 'Grammalecte');
 
-  const normalizedText = input.text.replace(/\r\n?/g, '\n');
-  if (normalizedText.length > CHARACTER_LIMIT) {
+  const text = input.text;
+  if (text.length > CHARACTER_LIMIT) {
     throw new Error(
-      `Text zu lang (${normalizedText.length} Zeichen). Maximum: ${CHARACTER_LIMIT} Zeichen.`,
+      `Text zu lang (${text.length} Zeichen). Maximum: ${CHARACTER_LIMIT} Zeichen.`,
     );
   }
 
   const format = input.format ?? 'plain';
   const masked = format === 'markdown'
-    ? maskMarkdown(normalizedText)
-    : { text: normalizedText, regions: [] as MaskedRegion[] };
+    ? maskMarkdown(text)
+    : { text, regions: [] as MaskedRegion[] };
+  const original = splitLines(text);
 
   const response = await fetch(`${config.url}/gc_text/fr`, {
     method: 'POST',
@@ -192,7 +205,8 @@ async function check(input: CheckInput, config: GrammalecteConfig): Promise<Chec
   const matches = mapParagraphs(
     payload,
     masked.text,
-    normalizedText.split('\n'),
+    original.lines,
+    original.starts,
     masked.regions,
   );
 

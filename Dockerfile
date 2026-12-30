@@ -20,8 +20,10 @@ FROM rust:1.82-alpine AS grammaria-builder
 RUN apk add --no-cache curl tar
 WORKDIR /build
 ARG GRAMMARIA_VERSION=0.2.1
+ARG GRAMMARIA_SHA256=7e31526749fc139d9a07f10b249ab72cdf9a1fade5752fcadb81df0b1b62ea37
 RUN curl -fsSL -A "languagetool-mcp-server-image" \
       "https://crates.io/api/v1/crates/grammaria/${GRAMMARIA_VERSION}/download" -o grammaria.crate \
+ && echo "${GRAMMARIA_SHA256}  grammaria.crate" | sha256sum -c - \
  && tar -xzf grammaria.crate \
  && mv "grammaria-${GRAMMARIA_VERSION}" src \
  && cd src \

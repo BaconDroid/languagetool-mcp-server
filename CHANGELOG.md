@@ -12,18 +12,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`languagetool`, `grammalecte`, `grammaria`), and the existing tools accept an
   optional per-call `engine` parameter. Tool names and response schema stay compatible
 - Grammalecte adapter: calls `POST /gc_text/fr` on a Grammalecte server
-  (`GRAMMALECTE_URL`), maps grammar and spelling errors, normalizes CRLF and converts
-  code-point offsets to UTF-16
+  (`GRAMMALECTE_URL`), maps grammar and spelling errors, keeps offsets in the original
+  input text (CRLF and line breaks included) and converts code-point offsets to UTF-16
 - Grammaria adapter: manages a `grammaria serve` child process (`GRAMMARIA_BIN`,
   `GRAMMARIA_DATA`), sends byte-length framed requests, reuses the process, restarts
-  it after crashes and stops it on shutdown
+  it after crashes and stops it on shutdown; requests time out after
+  `GRAMMARIA_TIMEOUT_MS` (default 30000 ms), kill the child and let the next check
+  start a fresh one, and child stdin errors reject pending requests
 - Markdown masking (`maskMarkdown`) for engines without AnnotatedText support:
   markup is blanked at identical offsets and matches inside markup are dropped
 - `engine` field in `structuredContent` (additive; `schemaVersion` remains `1.0`)
 - Dockerfile: bundles Grammaria 0.2.1 (`/usr/local/bin/grammaria`) and its French
-  data (`/opt/grammaria/fr`) built from the dependency-free crates.io source; image
-  env defaults `GRAMMAR_ENGINE=languagetool`, `GRAMMARIA_BIN` and `GRAMMARIA_DATA`
-  point at the bundled files
+  data (`/opt/grammaria/fr`) built from the dependency-free crates.io source, with
+  the crate tarball verified against its SHA-256 checksum; image env defaults
+  `GRAMMAR_ENGINE=languagetool`, `GRAMMARIA_BIN` and `GRAMMARIA_DATA` point at the
+  bundled files
 - Tests for LanguageTool regression, Grammalecte HTTP mapping, Grammaria framed
   protocol and crash recovery, markdown masking, Dockerfile/README consistency, and
   MCP tool routing

@@ -83,6 +83,8 @@ test('Dockerfile bundles Grammaria at the paths the image env points to', () => 
   assert.match(dockerfile, /FROM rust:1\.82-alpine AS grammaria-builder/);
   assert.match(dockerfile, /crates\.io\/api\/v1\/crates\/grammaria\/\$\{GRAMMARIA_VERSION\}\/download/);
   assert.match(dockerfile, /ARG GRAMMARIA_VERSION=0\.2\.1/);
+  assert.match(dockerfile, /ARG GRAMMARIA_SHA256=7e31526749fc139d9a07f10b249ab72cdf9a1fade5752fcadb81df0b1b62ea37/);
+  assert.match(dockerfile, /echo "\$\{GRAMMARIA_SHA256\}  grammaria\.crate" \| sha256sum -c -/);
   assert.match(dockerfile, /COPY --from=grammaria-builder \/build\/src\/target\/release\/grammaria \/usr\/local\/bin\/grammaria/);
   assert.match(dockerfile, /COPY --from=grammaria-builder \/build\/src\/assets\/fr \/opt\/grammaria\/fr/);
   assert.match(dockerfile, /GRAMMAR_ENGINE="languagetool"/);

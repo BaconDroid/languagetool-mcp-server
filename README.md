@@ -78,6 +78,7 @@ Health check: `curl http://localhost:8010/v2/languages`
 | `GRAMMALECTE_URL`           | `http://127.0.0.1:8080`                  | Grammalecte server URL (external service) |
 | `GRAMMARIA_BIN`             | `/usr/local/bin/grammaria`               | Bundled Grammaria binary            |
 | `GRAMMARIA_DATA`            | `/opt/grammaria/fr`                      | Bundled Grammaria French data directory |
+| `GRAMMARIA_TIMEOUT_MS`      | `30000`                                  | Request timeout before the Grammaria child is killed and restarted |
 | `TRANSPORT`                 | `stdio`                                    | `stdio` or `http`                     |
 | `PORT`                      | `3456`                                   | Port for HTTP transport             |
 | `Java_Xms`                  | `512m`                                   | Java heap min                       |
@@ -117,6 +118,7 @@ npm run build
 | `GRAMMALECTE_URL`           | No                 | Base URL of a running Grammalecte server            | `http://127.0.0.1:8080`                  |
 | `GRAMMARIA_BIN`             | No                 | Grammaria (`grammaria-rc`) binary used for `serve`  | `grammaria`                              |
 | `GRAMMARIA_DATA`            | No                 | Language data directory passed as `--data`          | binary default                           |
+| `GRAMMARIA_TIMEOUT_MS`      | No                 | Request timeout before the Grammaria child is killed and restarted | `30000`                 |
 | `TRANSPORT`                 | No                 | `stdio` (default) or `http`                           | `stdio`                                    |
 | `PORT`                      | No                 | Port for HTTP transport                             | `3456`                                   |
 
@@ -174,7 +176,9 @@ GRAMMAR_ENGINE=grammaria GRAMMARIA_BIN=grammaria GRAMMARIA_DATA=/path/to/assets/
 ```
 
 The MCP server spawns `grammaria serve --data DIR` on the first check, reuses the
-process for later checks, restarts it if it exits, and stops it on shutdown.
+process for later checks, restarts it if it exits, and stops it on shutdown. A request
+that does not answer within `GRAMMARIA_TIMEOUT_MS` (default `30000` ms) kills the child
+and fails that check; the next check starts a fresh child.
 
 ---
 

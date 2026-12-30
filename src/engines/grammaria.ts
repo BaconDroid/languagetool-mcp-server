@@ -24,7 +24,10 @@ import type {
 export interface GrammariaConfig {
   bin: string;
   data?: string;
+  timeoutMs?: number;
 }
+
+const DEFAULT_TIMEOUT_MS = 30000;
 
 interface PendingRequest {
   resolve: (matches: LtMatch[]) => void;
@@ -49,6 +52,26 @@ class GrammariaClient {
   private readonly pending = new Map<number, PendingRequest>();
 
   constructor(private readonly config: GrammariaConfig) {}
+
+  private fail(
+    child: ChildProcessWithoutNullStreams,
+    error: Error,
+    killChild: boolean,
+  ): void {
+    if (this.child !== child) return;
+    this.child = null;
+    this.ready = null;
+    const rejectReady = this.rejectReady;
+    this.resolveReady = null;
+    this.rejectReady = null;
+
+    if (killChild) child.kill();
+    if (rejectReady) rejectReady(error);
+    for (const [, request] of this.pending) request.reject(error);
+    this.pending.clear();
+    this.buffer = '';
+    this.stderrTail = '';
+  }
 
   private ensureStarted(): Promise<void> {
     if (this.ready) return this.ready;
@@ -83,29 +106,30 @@ class GrammariaClient {
     child.stderr.on('data', (chunk: string) => {
       this.stderrTail = (this.stderrTail + chunk).slice(-500);
     });
-    child.stdin.on('error', () => {});
-
-    const fail = (error: Error) => {
-      if (this.child !== child) return;
-      this.child = null;
-      this.ready = null;
-      const rejectReady = this.rejectReady;
-      this.resolveReady = null;
-      this.rejectReady = null;
-      if (rejectReady) rejectReady(error);
-      for (const [, request] of this.pending) request.reject(error);
-      this.pending.clear();
-      this.buffer = '';
-    };
+    child.stdin.on('error', (error: Error) => {
+      this.fail(
+        child,
+        new Error(`Grammaria stdin Fehler: ${error.message}`),
+        true,
+      );
+    });
 
     child.on('error', (error) => {
-      fail(new Error(`Grammaria konnte nicht gestartet werden (${this.config.bin}): ${error.message}`));
+      this.fail(
+        child,
+        new Error(`Grammaria konnte nicht gestartet werden (${this.config.bin}): ${error.message}`),
+        false,
+      );
     });
     child.on('exit', (code, signal) => {
       const detail = this.stderrTail.trim();
-      fail(new Error(
-        `Grammaria-Prozess beendet (${signal ?? `Code ${code}`})${detail ? `: ${detail}` : ''}`,
-      ));
+      this.fail(
+        child,
+        new Error(
+          `Grammaria-Prozess beendet (${signal ?? `Code ${code}`})${detail ? `: ${detail}` : ''}`,
+        ),
+        false,
+      );
     });
 
     return this.ready;
@@ -143,22 +167,42 @@ class GrammariaClient {
 
     const id = this.nextId++;
     const byteLength = Buffer.byteLength(text, 'utf8');
+    const timeoutMs = this.config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     return new Promise<LtMatch[]>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      let settled = false;
+      const timer = setTimeout(() => {
+        this.fail(
+          child,
+          new Error(`Grammaria-Zeitüberschreitung nach ${timeoutMs} ms.`),
+          true,
+        );
+      }, timeoutMs);
+      timer.unref?.();
+
+      const finish = (callback: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        callback();
+      };
+
+      this.pending.set(id, {
+        resolve: (matches) => finish(() => resolve(matches)),
+        reject: (error) => finish(() => reject(error)),
+      });
       child.stdin.write(`${id} ${byteLength}\n${text}`);
     });
   }
 
   close(): void {
     const child = this.child;
-    this.child = null;
-    this.ready = null;
-    this.resolveReady = null;
-    this.rejectReady = null;
+    if (child) {
+      this.fail(child, new Error('Grammaria-Engine wurde geschlossen.'), true);
+      return;
+    }
     const error = new Error('Grammaria-Engine wurde geschlossen.');
     for (const [, request] of this.pending) request.reject(error);
     this.pending.clear();
-    child?.kill();
   }
 }
 

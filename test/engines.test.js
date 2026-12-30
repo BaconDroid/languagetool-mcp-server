@@ -259,39 +259,59 @@ test('Grammalecte engine maps paragraphs, spelling errors and UTF-16 offsets', a
   await stub.close();
 });
 
-test('Grammalecte engine normalizes CRLF and converts code-point offsets with emoji on the same line', async () => {
+test('Grammalecte engine keeps offsets in the original text with CRLF and emoji', async () => {
   const entryStub = await startHttpStub((entry, res) => {
     const requestText = new URLSearchParams(entry.body).get('text');
-    const line = requestText.split('\n')[0];
-    const utf16Start = line.indexOf('teste');
-    const start = Array.from(line.slice(0, utf16Start)).length;
+    const lines = requestText.split(/\r\n|\r|\n/);
+    const line1 = lines[0];
+    const line1Start = Array.from(line1.slice(0, line1.indexOf('teste'))).length;
     sendJson(res, {
       error: '',
-      data: [{
-        iParagraph: 1,
-        lGrammarErrors: [{
-          nStart: start,
-          nEnd: start + 5,
-          sRuleId: 'EMOJI_RULE',
-          sType: 'gram',
-          sMessage: 'Accord',
-          aSuggestions: [],
-        }],
-        lSpellingErrors: [],
-      }],
+      data: [
+        {
+          iParagraph: 1,
+          lGrammarErrors: [{
+            nStart: line1Start,
+            nEnd: line1Start + 5,
+            sRuleId: 'EMOJI_RULE',
+            sType: 'gn',
+            sMessage: 'Accord',
+            aSuggestions: [],
+          }],
+          lSpellingErrors: [],
+        },
+        {
+          iParagraph: 2,
+          lGrammarErrors: [{
+            nStart: 0,
+            nEnd: 5,
+            sRuleId: 'CRLF_RULE',
+            sType: 'gn',
+            sMessage: 'Accord',
+            aSuggestions: [],
+          }],
+          lSpellingErrors: [],
+        },
+      ],
     });
   });
   const engine = createEngine('grammalecte', { GRAMMALECTE_URL: entryStub.url });
 
-  const text = '😀 Un teste.\r\nSuite';
+  const text = '\u{1F600} Un teste.\r\nCette \u00e9v\u00e9nement.';
   const result = await engine.check({ text, language: 'fr-FR' });
 
   const sent = new URLSearchParams(entryStub.requests[0].body).get('text');
-  assert.equal(sent, '😀 Un teste.\nSuite');
-  const match = result.matches[0];
-  assert.equal(match.offset, text.indexOf('teste'));
-  assert.equal(match.length, 5);
-  assert.equal(match.contextHighlight, '😀 Un [teste].');
+  assert.equal(sent, text);
+
+  const emojiMatch = result.matches.find((m) => m.ruleId === 'EMOJI_RULE');
+  assert.equal(emojiMatch.offset, text.indexOf('teste'));
+  assert.equal(emojiMatch.length, 5);
+  assert.equal(emojiMatch.contextHighlight, '\u{1F600} Un [teste].');
+
+  const crlfMatch = result.matches.find((m) => m.ruleId === 'CRLF_RULE');
+  assert.equal(crlfMatch.offset, text.indexOf('Cette'));
+  assert.equal(crlfMatch.length, 5);
+  assert.equal(crlfMatch.contextHighlight, '[Cette] \u00e9v\u00e9nement.');
   await entryStub.close();
 });
 
@@ -373,6 +393,23 @@ test('Grammaria engine speaks framed serve protocol, maps matches and restarts a
     await assert.rejects(engine.check({ text: 'x', language: 'en-US' }), /nur Französisch/);
 
     assert.deepEqual(await engine.listLanguages(), [{ name: 'French', code: 'fr', longCode: 'fr' }]);
+  } finally {
+    await engine.close?.();
+    fake.cleanup();
+  }
+});
+
+test('Grammaria engine times out a stuck request and recovers on the next check', { timeout: 10000 }, async () => {
+  const fake = makeFakeGrammariaBin();
+  const engine = createEngine('grammaria', {
+    GRAMMARIA_BIN: fake.bin,
+    GRAMMARIA_TIMEOUT_MS: '200',
+  });
+  try {
+    await assert.rejects(engine.check({ text: 'HANG please' }), /Zeitüberschreitung nach 200 ms/);
+    const result = await engine.check({ text: 'Un FAKEERR.' });
+    assert.equal(result.totalMatches, 1);
+    assert.equal(result.matches[0].offset, 'Un FAKEERR.'.indexOf('FAKEERR'));
   } finally {
     await engine.close?.();
     fake.cleanup();

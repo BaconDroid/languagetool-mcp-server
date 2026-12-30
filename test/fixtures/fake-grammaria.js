@@ -12,6 +12,9 @@ function handle(id, text) {
     process.stderr.write('boom\n');
     process.exit(1);
   }
+  if (text.includes('HANG')) {
+    return;
+  }
   const marker = 'FAKEERR';
   const matches = [];
   let from = 0;
