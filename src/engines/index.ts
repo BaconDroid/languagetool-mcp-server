@@ -1,9 +1,10 @@
 import { createGrammariaEngine } from './grammaria.js';
 import { createGrammalecteEngine } from './grammalecte.js';
+import { createHarperEngine } from './harper.js';
 import { createLanguageToolEngine } from './languagetool.js';
 import type { Engine, EngineId } from '../types.js';
 
-export const ENGINE_IDS: EngineId[] = ['languagetool', 'grammalecte', 'grammaria'];
+export const ENGINE_IDS: EngineId[] = ['languagetool', 'grammalecte', 'grammaria', 'harper'];
 
 const instances = new Map<EngineId, Engine>();
 
@@ -19,6 +20,22 @@ function parsePositiveInt(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function parseGrammalecteOptions(
+  value: string | undefined,
+): Record<string, boolean> | undefined {
+  if (!value) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error('GRAMMALECTE_OPTIONS muss gültiges JSON sein (z. B. {"nbsp":false}).');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('GRAMMALECTE_OPTIONS muss ein JSON-Objekt sein.');
+  }
+  return parsed as Record<string, boolean>;
+}
+
 export function createEngine(
   id: EngineId,
   env: NodeJS.ProcessEnv = process.env,
@@ -29,6 +46,7 @@ export function createEngine(
     case 'grammalecte':
       return createGrammalecteEngine({
         url: (env.GRAMMALECTE_URL || 'http://127.0.0.1:8080').replace(/\/+$/, ''),
+        options: parseGrammalecteOptions(env.GRAMMALECTE_OPTIONS),
       });
     case 'grammaria':
       return createGrammariaEngine({
@@ -36,6 +54,8 @@ export function createEngine(
         data: env.GRAMMARIA_DATA || undefined,
         timeoutMs: parsePositiveInt(env.GRAMMARIA_TIMEOUT_MS, 30000),
       });
+    case 'harper':
+      return createHarperEngine();
   }
 }
 

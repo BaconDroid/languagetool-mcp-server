@@ -20,6 +20,7 @@ import type {
 
 export interface GrammalecteConfig {
   url: string;
+  options?: Record<string, boolean>;
 }
 
 interface GmGrammarError {
@@ -187,7 +188,10 @@ async function check(input: CheckInput, config: GrammalecteConfig): Promise<Chec
   const response = await fetch(`${config.url}/gc_text/fr`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ text: masked.text }).toString(),
+    body: new URLSearchParams({
+      text: masked.text,
+      options: JSON.stringify({ nbsp: false, ...(config.options ?? {}) }),
+    }).toString(),
   });
 
   if (!response.ok) {

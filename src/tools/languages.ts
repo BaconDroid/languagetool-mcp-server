@@ -8,7 +8,7 @@ export function registerLanguageTools(server: McpServer): void {
     'lt_list_languages',
     {
       title: 'Unterstützte Sprachen auflisten',
-      description: `Gibt alle Sprachen zurück, die die konfigurierte Grammatik-Engine (LanguageTool, Grammalecte, Grammaria) unterstützt.
+      description: `Gibt alle Sprachen zurück, die die konfigurierte Grammatik-Engine (LanguageTool, Grammalecte, Grammaria, Harper) unterstützt.
 
 Nützlich, um den korrekten Sprachcode für lt_check_text herauszufinden.
 
@@ -19,7 +19,7 @@ Returns:
         filter: z.string()
           .optional()
           .describe('Optionaler Suchbegriff, um Ergebnisse zu filtern (z. B. "German", "de")'),
-        engine: z.enum(['languagetool', 'grammalecte', 'grammaria'])
+        engine: z.enum(['languagetool', 'grammalecte', 'grammaria', 'harper'])
           .optional()
           .describe('Engine für diese Abfrage (Standard: GRAMMAR_ENGINE bzw. "languagetool")'),
       }).strict(),

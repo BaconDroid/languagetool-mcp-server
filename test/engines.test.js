@@ -94,7 +94,8 @@ test('parseEngineId accepts known engines and rejects unknown ones', () => {
   assert.equal(parseEngineId('languagetool'), 'languagetool');
   assert.equal(parseEngineId('grammalecte'), 'grammalecte');
   assert.equal(parseEngineId('grammaria'), 'grammaria');
-  assert.throws(() => parseEngineId('harper'), /Unbekannte Engine "harper"/);
+  assert.equal(parseEngineId('harper'), 'harper');
+  assert.throws(() => parseEngineId('vale'), /Unbekannte Engine "vale"/);
 });
 
 test('getEngine reads GRAMMAR_ENGINE, allows per-call override and caches instances', async () => {
@@ -123,7 +124,7 @@ test('LanguageTool engine maps the API response to the stable CheckResult shape'
   const params = new URLSearchParams(ltRequests[0].body);
   assert.equal(params.get('text'), 'Das Tset ist gut.');
   assert.equal(params.get('language'), 'auto');
-  assert.equal(params.get('disabledRules'), null);
+  assert.equal(params.get('disabledRules'), 'FRENCH_WHITESPACE,FRENCH_WHITESPACE_STRICT');
   assert.equal(params.get('level'), null);
   assert.equal(params.get('username'), null);
   assert.equal(params.get('apiKey'), null);
@@ -161,7 +162,7 @@ test('LanguageTool engine keeps AnnotatedText for markdown, rule toggles and pic
     { markup: '`foo`', interpretAs: 'X' },
     { text: ' hier.' },
   ]);
-  assert.equal(markdownParams.get('disabledRules'), 'WHITESPACE_RULE');
+  assert.equal(markdownParams.get('disabledRules'), 'WHITESPACE_RULE,FRENCH_WHITESPACE,FRENCH_WHITESPACE_STRICT');
   assert.equal(markdownParams.get('level'), 'picky');
 
   ltRequests.length = 0;
@@ -173,9 +174,15 @@ test('LanguageTool engine keeps AnnotatedText for markdown, rule toggles and pic
     format: 'markdown',
   });
   const combinedParams = new URLSearchParams(ltRequests[0].body);
-  assert.equal(combinedParams.get('disabledRules'), 'WHITESPACE_RULE,RULE_A');
+  assert.equal(combinedParams.get('disabledRules'), 'WHITESPACE_RULE,FRENCH_WHITESPACE,FRENCH_WHITESPACE_STRICT,RULE_A');
   assert.equal(combinedParams.get('enabledRules'), 'RULE_B');
   assert.equal(combinedParams.get('language'), 'de-DE');
+
+  ltRequests.length = 0;
+  await engine.check({ text: 'Bonjour', language: 'fr', enabledRules: ['FRENCH_WHITESPACE'] });
+  const enabledParams = new URLSearchParams(ltRequests[0].body);
+  assert.equal(enabledParams.get('disabledRules'), 'FRENCH_WHITESPACE_STRICT');
+  assert.equal(enabledParams.get('enabledRules'), 'FRENCH_WHITESPACE');
 });
 
 test('LanguageTool engine rejects text over the character limit and sorts languages', async () => {
@@ -228,6 +235,7 @@ test('Grammalecte engine maps paragraphs, spelling errors and UTF-16 offsets', a
   assert.equal(stub.requests[0].url, '/gc_text/fr');
   const params = new URLSearchParams(stub.requests[0].body);
   assert.equal(params.get('text'), text);
+  assert.equal(params.get('options'), '{"nbsp":false}');
 
   const line2Start = text.indexOf('Un teste');
   const line3Start = text.indexOf('Motinconnu');
@@ -256,6 +264,32 @@ test('Grammalecte engine maps paragraphs, spelling errors and UTF-16 offsets', a
   assert.match(spellingMatch.message, /Motinconnu/);
 
   assert.deepEqual(await engine.listLanguages(), [{ name: 'French', code: 'fr', longCode: 'fr' }]);
+  await stub.close();
+});
+
+test('Grammalecte sends NBSP checks off by default and accepts option overrides', async () => {
+  const stub = await startHttpStub((entry, res) => sendJson(res, { error: '', data: [] }));
+  const defaultEngine = createEngine('grammalecte', { GRAMMALECTE_URL: stub.url });
+  await defaultEngine.check({ text: 'Bonjour!', language: 'fr' });
+  assert.equal(
+    new URLSearchParams(stub.requests[0].body).get('options'),
+    '{"nbsp":false}',
+  );
+
+  const customEngine = createEngine('grammalecte', {
+    GRAMMALECTE_URL: stub.url,
+    GRAMMALECTE_OPTIONS: '{"nbsp":true,"typo":false}',
+  });
+  await customEngine.check({ text: 'Bonjour!', language: 'fr' });
+  assert.equal(
+    new URLSearchParams(stub.requests[1].body).get('options'),
+    '{"nbsp":true,"typo":false}',
+  );
+
+  assert.throws(
+    () => createEngine('grammalecte', { GRAMMALECTE_URL: stub.url, GRAMMALECTE_OPTIONS: '{bad' }),
+    /GRAMMALECTE_OPTIONS/,
+  );
   await stub.close();
 });
 
@@ -388,8 +422,18 @@ test('Grammaria engine speaks framed serve protocol, maps matches and restarts a
     assert.equal(afterCrash.totalMatches, 1);
     assert.equal(afterCrash.matches[0].offset, 'Un FAKEERR.'.indexOf('FAKEERR'));
 
+    const nbspDefault = await engine.check({ text: 'Un NBSPERR.' });
+    assert.equal(nbspDefault.totalMatches, 0);
+    const nbspEnabled = await engine.check({
+      text: 'Un NBSPERR.',
+      enabledRules: ['FRENCH_WHITESPACE'],
+    });
+    assert.equal(nbspEnabled.totalMatches, 1);
+    assert.equal(nbspEnabled.matches[0].ruleId, 'FRENCH_WHITESPACE');
+
     await assert.rejects(engine.check({ text: 'x', picky: true }), /picky/);
     await assert.rejects(engine.check({ text: 'x', disabledRules: ['A'] }), /disabled_rules/);
+    await assert.rejects(engine.check({ text: 'x', enabledRules: ['OTHER_RULE'] }), /enabled_rules/);
     await assert.rejects(engine.check({ text: 'x', language: 'en-US' }), /nur Französisch/);
 
     assert.deepEqual(await engine.listLanguages(), [{ name: 'French', code: 'fr', longCode: 'fr' }]);
@@ -414,6 +458,73 @@ test('Grammaria engine times out a stuck request and recovers on the next check'
     await engine.close?.();
     fake.cleanup();
   }
+});
+
+test('Harper engine checks English text, maps categories and honors dialects', async () => {
+  const engine = createEngine('harper');
+  try {
+    const text = 'She go to the store. We was happy.';
+    const result = await engine.check({ text, language: 'auto' });
+    assert.equal(result.detectedLanguage, 'English (US)');
+    assert.equal(result.detectedLanguageCode, 'en-US');
+    assert.equal(result.totalMatches, 2);
+    assert.deepEqual(result.matchesByCategory, {
+      SPELLING: 0, GRAMMAR: 2, STYLE: 0, PUNCTUATION: 0, TYPOGRAPHY: 0, OTHER: 0,
+    });
+    assert.equal(result.hasCriticalIssues, true);
+    assert.deepEqual(
+      result.matches.map((m) => [m.ruleId, m.category, m.offset, m.length, m.suggestions[0]]),
+      [
+        ['HARPER_AGREEMENT', 'GRAMMAR', 4, 2, 'goes'],
+        ['HARPER_AGREEMENT', 'GRAMMAR', 24, 3, 'were'],
+      ],
+    );
+    assert.equal(result.matches[0].contextHighlight, 'She [go] to the store. We was happy.');
+
+    const gb = await engine.check({ text: 'The colour is nice.', language: 'en-GB' });
+    assert.equal(gb.totalMatches, 0);
+    assert.equal(gb.detectedLanguageCode, 'en-GB');
+    const us = await engine.check({ text: 'The colour is nice.', language: 'en-US' });
+    assert.equal(us.totalMatches, 1);
+    assert.equal(us.matches[0].ruleId, 'HARPER_SPELLING');
+    assert.equal(us.matches[0].suggestions[0], 'color');
+
+    await assert.rejects(engine.check({ text: 'x', language: 'de-DE' }), /nur Englisch/);
+    await assert.rejects(engine.check({ text: 'x', picky: true }), /picky/);
+    await assert.rejects(engine.check({ text: 'x', disabledRules: ['A'] }), /disabled_rules/);
+    await assert.rejects(engine.check({ text: 'a'.repeat(40001) }), /Text zu lang/);
+  } finally {
+    await engine.close?.();
+  }
+});
+
+test('Harper engine uses its markdown parser and keeps original offsets', async () => {
+  const engine = createEngine('harper');
+  try {
+    const text = 'Use `teh` here and teh there.\n\n```js\nconst x = 1;\n```\n\nIts a test.';
+    const result = await engine.check({ text, format: 'markdown' });
+    assert.equal(result.totalMatches, 2);
+    assert.deepEqual(
+      result.matches.map((m) => [m.ruleId, m.offset, m.length, m.suggestions[0]]),
+      [
+        ['HARPER_TYPO', text.indexOf('teh there'), 3, 'the'],
+        ['HARPER_PUNCTUATION', text.indexOf('Its a test'), 3, "It's"],
+      ],
+    );
+    assert.equal(result.matches[0].contextHighlight, 'Use `teh` here and [teh] there.');
+  } finally {
+    await engine.close?.();
+  }
+});
+
+test('Harper exposes its English dialects as languages', async () => {
+  const engine = createEngine('harper');
+  assert.deepEqual(engine.capabilities.languages, ['en-AU', 'en-CA', 'en-IN', 'en-GB', 'en-US']);
+  assert.deepEqual(
+    (await engine.listLanguages()).map((language) => language.longCode),
+    ['en-AU', 'en-CA', 'en-IN', 'en-GB', 'en-US'],
+  );
+  await engine.close?.();
 });
 
 test('MCP tool routes a per-call engine selection and reports it in structuredContent', { timeout: 10000 }, async (t) => {

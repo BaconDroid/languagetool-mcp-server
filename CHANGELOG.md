@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-30
+
+### Added
+- Harper engine (`engine: "harper"`, `GRAMMAR_ENGINE=harper`): English-only
+  grammar/spelling/style checker running in-process through the `harper.js`
+  WebAssembly package (Apache-2.0, no extra container or binary). Supports the
+  `en-US`, `en-GB`, `en-AU`, `en-CA` and `en-IN` dialects via `language`; `auto`
+  resolves to `en-US`. `format: "markdown"` uses Harper's own Markdown parser.
+  Lints map to the existing categories and suggestions; `picky`,
+  `disabled_rules` and `enabled_rules` are rejected like the other non-LanguageTool
+  engines. The npm dependency is installed in the all-in-one Docker image.
+- NBSP typography checks are off by default on all engines: LanguageTool and
+  Grammaria skip `FRENCH_WHITESPACE` / `FRENCH_WHITESPACE_STRICT` unless re-enabled via
+  `enabled_rules`; Grammalecte sends `options={"nbsp":false}` (override with
+  `GRAMMALECTE_OPTIONS`); Harper has no NBSP rule
+- Tests for Harper lint mapping, dialect selection, Markdown offsets, language
+  validation, unsupported options and the default-off NBSP behavior
+
 ## [1.3.0] - 2026-12-30
 
 ### Added
@@ -13,7 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   optional per-call `engine` parameter. Tool names and response schema stay compatible
 - Grammalecte adapter: calls `POST /gc_text/fr` on a Grammalecte server
   (`GRAMMALECTE_URL`), maps grammar and spelling errors, keeps offsets in the original
-  input text (CRLF and line breaks included) and converts code-point offsets to UTF-16
+  input text (CRLF and line breaks included) and converts code-point offsets to UTF-16;
+  NBSP checks are disabled by default (`options={"nbsp":false}`), override with a JSON
+  object in `GRAMMALECTE_OPTIONS`
 - Grammaria adapter: manages a `grammaria serve` child process (`GRAMMARIA_BIN`,
   `GRAMMARIA_DATA`), sends byte-length framed requests, reuses the process, restarts
   it after crashes and stops it on shutdown; requests time out after

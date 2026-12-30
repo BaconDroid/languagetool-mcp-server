@@ -1,6 +1,11 @@
 import { LT_API_URL, CHARACTER_LIMIT } from '../constants.js';
 import { markdownToAnnotatedText } from '../services/markdown.js';
-import { buildCheckResult, fromLanguageToolMatch, type RawMatch } from '../services/normalize.js';
+import {
+  NBSP_RULE_IDS,
+  buildCheckResult,
+  fromLanguageToolMatch,
+  type RawMatch,
+} from '../services/normalize.js';
 import type {
   CheckInput,
   CheckResult,
@@ -74,10 +79,13 @@ async function check(input: CheckInput): Promise<CheckResult> {
   const annotatedText = format === 'markdown'
     ? markdownToAnnotatedText(text)
     : undefined;
-  const disabledRules = format === 'markdown'
-    ? [...new Set(['WHITESPACE_RULE', ...(input.disabledRules ?? [])])]
-    : (input.disabledRules ?? []);
   const enabledRules = input.enabledRules ?? [];
+  const enabled = new Set(enabledRules);
+  const disabledRules = [...new Set([
+    ...(format === 'markdown' ? ['WHITESPACE_RULE'] : []),
+    ...NBSP_RULE_IDS.filter((rule) => !enabled.has(rule)),
+    ...(input.disabledRules ?? []),
+  ])];
 
   const params: Record<string, string> = { language };
 

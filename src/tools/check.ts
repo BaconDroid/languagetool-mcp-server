@@ -74,7 +74,7 @@ export function registerCheckTools(server: McpServer): void {
     'lt_check_text',
     {
       title: 'Text auf Fehler prüfen',
-      description: `Prüft einen Text über die konfigurierte Grammatik-Engine (LanguageTool, Grammalecte, Grammaria) auf Rechtschreibfehler, Grammatikfehler, Stilprobleme und typografische Fehler.
+      description: `Prüft einen Text über die konfigurierte Grammatik-Engine (LanguageTool, Grammalecte, Grammaria, Harper) auf Rechtschreibfehler, Grammatikfehler, Stilprobleme und typografische Fehler.
 
 Erkennt die Sprache automatisch (z. B. Deutsch, Englisch, Französisch) und gibt kategorisierte Hinweise mit Korrekturvorschlägen zurück.
 
@@ -85,7 +85,7 @@ Args:
   - disabled_rules (string[]): Liste von Regel-IDs, die ignoriert werden sollen (z. B. ["WHITESPACE_RULE"])
   - enabled_rules (string[]): Liste zusätzlicher Regel-IDs, die aktiviert werden sollen
   - format (string): "plain" oder "markdown"
-  - engine (string): Optional "languagetool", "grammalecte" oder "grammaria" (Standard: GRAMMAR_ENGINE)
+  - engine (string): Optional "languagetool", "grammalecte", "grammaria" oder "harper" (Standard: GRAMMAR_ENGINE)
 
 Returns:
   Markdown-formatierter Bericht mit:
@@ -118,7 +118,7 @@ Beispiele:
         format: z.enum(['plain', 'markdown'])
           .default('plain')
           .describe('Textformat: "plain" für reinen Text, "markdown" für Markdown (Markup-Elemente wie Code-Blöcke, Links und Formatierungen werden bei der Prüfung übersprungen)'),
-        engine: z.enum(['languagetool', 'grammalecte', 'grammaria'])
+        engine: z.enum(['languagetool', 'grammalecte', 'grammaria', 'harper'])
           .optional()
           .describe('Engine für diese Prüfung (Standard: GRAMMAR_ENGINE bzw. "languagetool")'),
       }).strict(),
@@ -186,7 +186,7 @@ Returns:
         format: z.enum(['plain', 'markdown'])
           .default('plain')
           .describe('Textformat: "plain" für reinen Text, "markdown" für Markdown'),
-        engine: z.enum(['languagetool', 'grammalecte', 'grammaria'])
+        engine: z.enum(['languagetool', 'grammalecte', 'grammaria', 'harper'])
           .optional()
           .describe('Engine für diese Prüfung (Standard: GRAMMAR_ENGINE bzw. "languagetool")'),
       }).strict(),

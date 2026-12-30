@@ -116,6 +116,7 @@ npm run build
 | `LT_API_KEY`                | Pro API only       | API key from account settings                       | -                                        |
 | `GRAMMAR_ENGINE`            | No                 | Default engine: `languagetool`, `grammalecte` or `grammaria` | `languagetool`                  |
 | `GRAMMALECTE_URL`           | No                 | Base URL of a running Grammalecte server            | `http://127.0.0.1:8080`                  |
+| `GRAMMALECTE_OPTIONS`       | No                 | JSON object merged over Grammalecte's defaults (NBSP checks are off by default: `{"nbsp":false}`) | - |
 | `GRAMMARIA_BIN`             | No                 | Grammaria (`grammaria-rc`) binary used for `serve`  | `grammaria`                              |
 | `GRAMMARIA_DATA`            | No                 | Language data directory passed as `--data`          | binary default                           |
 | `GRAMMARIA_TIMEOUT_MS`      | No                 | Request timeout before the Grammaria child is killed and restarted | `30000`                 |
@@ -135,15 +136,22 @@ different grammar checkers. Pick the default for the server process with
 | LanguageTool (default) | `languagetool` | API-dependent, `language: "auto"` detects | HTTP API (`LANGUAGETOOL_URL`) |
 | Grammalecte | `grammalecte` | French only (`auto` resolves to `fr`) | HTTP server (`GRAMMALECTE_URL`) |
 | Grammaria | `grammaria` | French only (`auto` resolves to `fr`) | `grammaria serve` child process (`GRAMMARIA_BIN`, `GRAMMARIA_DATA`) |
+| Harper | `harper` | English only: `en-US`, `en-GB`, `en-AU`, `en-CA`, `en-IN` (`auto`/`en` resolve to `en-US`) | In-process WebAssembly via the `harper.js` npm package |
 
 Capabilities differ per engine:
 
-- **Grammalecte / Grammaria** do not support `picky`, `disabled_rules` or
-  `enabled_rules`; passing non-default values returns an error. Language codes other
-  than `auto`, `fr` and `fr-*` are rejected.
+- **Grammalecte / Grammaria / Harper** do not support `picky` or `disabled_rules`;
+  passing non-default values returns an error. Grammaria additionally accepts
+  `enabled_rules` only for the NBSP rules (`FRENCH_WHITESPACE`,
+  `FRENCH_WHITESPACE_STRICT`). Grammalecte and Grammaria accept only `auto`, `fr` and
+  `fr-*`; Harper accepts only `auto`, `en` and the English dialect codes above.
+- **NBSP spacing checks are off by default on every engine.** LanguageTool and
+  Grammaria skip `FRENCH_WHITESPACE` and `FRENCH_WHITESPACE_STRICT` unless the rule is
+  passed in `enabled_rules`; Grammalecte sends `options={"nbsp":false}` (override with
+  `GRAMMALECTE_OPTIONS`); Harper has no NBSP lint rule.
 - `format: "markdown"` works on all engines. LanguageTool receives AnnotatedText;
-  for Grammalecte and Grammaria, Markdown markup is blanked with spaces at identical
-  offsets and matches inside markup are dropped.
+  Grammalecte and Grammaria get Markdown markup blanked with spaces at identical
+  offsets with matches inside markup dropped; Harper uses its own Markdown parser.
 - `structuredContent` includes an additive `engine` field (e.g. `"grammalecte"`);
   `schemaVersion` stays `1.0`.
 
@@ -156,7 +164,10 @@ python3 grammalecte-server.py --host 127.0.0.1 --port 8080
 ```
 
 The adapter calls `POST /gc_text/fr`. Start the MCP server with
-`GRAMMAR_ENGINE=grammalecte` (or pass `engine: "grammalecte"` per call).
+`GRAMMAR_ENGINE=grammalecte` (or pass `engine: "grammalecte"` per call). NBSP typography
+checks are off by default (`options={"nbsp":false}` is sent); override Grammalecte
+options with a JSON object in `GRAMMALECTE_OPTIONS`, e.g. `{"nbsp":true}` to turn NBSP
+checking back on.
 
 ### Grammaria
 
@@ -180,6 +191,21 @@ process for later checks, restarts it if it exits, and stops it on shutdown. A r
 that does not answer within `GRAMMARIA_TIMEOUT_MS` (default `30000` ms) kills the child
 and fails that check; the next check starts a fresh child.
 
+### Harper (English)
+
+Harper is bundled as the `harper.js` npm dependency (Apache-2.0, WebAssembly) and runs
+inside the MCP server process - no separate service. Use it via
+`GRAMMAR_ENGINE=harper` or per call:
+
+```json
+{ "text": "She go to the store.", "language": "en-US", "engine": "harper" }
+```
+
+`language` selects the English dialect (`en-US`, `en-GB`, `en-AU`, `en-CA`, `en-IN`;
+`auto` resolves to `en-US`). `format: "markdown"` is handled by Harper's own Markdown
+parser. The first Harper check loads and initialises the WebAssembly module (about a
+second); checks are then serialised through one linter instance.
+
 ---
 
 ## Sources and Credits
@@ -191,6 +217,7 @@ This fork combines open-source projects:
 | **MCP Server** (this repo) | [dpesch/languagetool-mcp-server](https://codeberg.org/dpesch/languagetool-mcp-server) | MIT | MCP protocol wrapper for LanguageTool API |
 | **LanguageTool Docker** | [Erikvl87/docker-languagetool](https://github.com/Erikvl87/docker-languagetool) | LGPL-2.1 | Base image for all-in-one Docker (shell entrypoint, Community Apps) |
 | **LanguageTool** | [languagetool-org/languagetool](https://github.com/languagetool-org/languagetool) | LGPL-2.1 | Grammar/spell checker engine |
+| **Harper** | [Automattic/harper](https://github.com/Automattic/harper) via [`harper.js`](https://www.npmjs.com/package/harper.js) | Apache-2.0 | English grammar/spelling checker engine (WebAssembly) |
 
 The 3 official community Docker images referenced by LanguageTool:
 
@@ -303,7 +330,7 @@ Full text check with categorized suggestions and corrections.
 - `disabled_rules` - rule IDs to ignore
 - `enabled_rules` - additional rule IDs to enable
 - `format` - `plain` (default) or `markdown` (markup is skipped)
-- `engine` - optional per-call override: `languagetool`, `grammalecte` or `grammaria`
+- `engine` - optional per-call override: `languagetool`, `grammalecte`, `grammaria` or `harper`
 
 ### `lt_check_text_summary`
 Compact one-line summary without individual details - useful for quick checks.

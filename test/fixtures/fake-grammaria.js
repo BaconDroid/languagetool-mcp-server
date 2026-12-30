@@ -15,8 +15,27 @@ function handle(id, text) {
   if (text.includes('HANG')) {
     return;
   }
-  const marker = 'FAKEERR';
   const matches = [];
+  const nbspIdx = text.indexOf('NBSPERR');
+  if (nbspIdx !== -1) {
+    matches.push({
+      message: 'Espace insécable manquant',
+      shortMessage: 'Espace insécable',
+      replacements: [{ value: '\u202f?' }],
+      offset: nbspIdx,
+      length: 7,
+      context: { text, offset: nbspIdx, length: 7 },
+      sentence: text,
+      type: { typeName: 'Other' },
+      rule: {
+        id: 'FRENCH_WHITESPACE',
+        description: 'Espaces insécables',
+        issueType: 'uncategorized',
+        category: { id: 'MISC', name: 'Règles de base' },
+      },
+    });
+  }
+  const marker = 'FAKEERR';
   let from = 0;
   let idx;
   while ((idx = text.indexOf(marker, from)) !== -1) {

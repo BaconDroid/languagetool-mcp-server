@@ -97,7 +97,7 @@ export interface StructuredCheckResult extends CheckResult {
   engine?: EngineId;
 }
 
-export type EngineId = 'languagetool' | 'grammalecte' | 'grammaria';
+export type EngineId = 'languagetool' | 'grammalecte' | 'grammaria' | 'harper';
 
 export interface EngineCapabilities {
   languages: 'dynamic' | string[];

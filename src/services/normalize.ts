@@ -114,3 +114,5 @@ export function resolveFrenchLanguage(
 }
 
 export const FRENCH_LANGUAGE_ENTRY = { name: 'French', code: 'fr', longCode: 'fr' };
+
+export const NBSP_RULE_IDS = ['FRENCH_WHITESPACE', 'FRENCH_WHITESPACE_STRICT'];

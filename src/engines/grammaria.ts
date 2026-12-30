@@ -7,6 +7,7 @@ import {
 } from '../services/markdown.js';
 import {
   FRENCH_LANGUAGE_ENTRY,
+  NBSP_RULE_IDS,
   buildCheckResult,
   fromLanguageToolMatch,
   mapIssueType,
@@ -228,8 +229,16 @@ function rejectUnsupported(input: CheckInput): void {
   if (input.picky) {
     throw new Error('Grammaria unterstützt die Option "picky" nicht.');
   }
-  if ((input.disabledRules?.length ?? 0) > 0 || (input.enabledRules?.length ?? 0) > 0) {
-    throw new Error('Grammaria unterstützt "disabled_rules"/"enabled_rules" nicht.');
+  if ((input.disabledRules?.length ?? 0) > 0) {
+    throw new Error('Grammaria unterstützt "disabled_rules" nicht.');
+  }
+  const unsupportedEnabled = (input.enabledRules ?? []).filter(
+    (rule) => !NBSP_RULE_IDS.includes(rule),
+  );
+  if (unsupportedEnabled.length > 0) {
+    throw new Error(
+      `Grammaria unterstützt "enabled_rules" nur für ${NBSP_RULE_IDS.join(', ')}.`,
+    );
   }
 }
 
@@ -252,8 +261,10 @@ async function check(
     ? maskMarkdown(text)
     : { text, regions: [] as MaskedRegion[] };
 
+  const enabledRules = new Set(input.enabledRules ?? []);
   const rawMatches = await client.send(masked.text);
   const matches = rawMatches
+    .filter((m) => !NBSP_RULE_IDS.includes(m.rule.id) || enabledRules.has(m.rule.id))
     .map((m) => ({ ...fromLanguageToolMatch(m), category: grammariaCategory(m) }))
     .filter((m) => !overlapsMaskedRegion(m.offset, m.length, masked.regions));
 
