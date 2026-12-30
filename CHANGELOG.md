@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-30
+
+### Removed
+- Grammalecte engine: the `grammalecte` value of the `engine` parameter, its adapter
+  and tests, the `GRAMMALECTE_URL` and `GRAMMALECTE_OPTIONS` variables and the related
+  documentation. Removing a supported `engine` value is a breaking change under the
+  tool-parameter compatibility promise; use `languagetool` or `grammaria` for French.
+
 ## [1.4.0] - 2026-12-30
 
 ### Added

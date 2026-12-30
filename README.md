@@ -74,8 +74,7 @@ Health check: `curl http://localhost:8010/v2/languages`
 | ------------------------- | ---------------------------------------- | ----------------------------------- |
 | `LANGUAGETOOL_URL`          | `http://127.0.0.1:8010/v2`                | LanguageTool API URL                |
 | `LANGUAGETOOL_CHAR_LIMIT`   | `40000`                                  | Max characters per check            |
-| `GRAMMAR_ENGINE`            | `languagetool`                           | Default engine (`languagetool`, `grammalecte`, `grammaria`) |
-| `GRAMMALECTE_URL`           | `http://127.0.0.1:8080`                  | Grammalecte server URL (external service) |
+| `GRAMMAR_ENGINE`            | `languagetool`                           | Default engine (`languagetool`, `grammaria`, `harper`) |
 | `GRAMMARIA_BIN`             | `/usr/local/bin/grammaria`               | Bundled Grammaria binary            |
 | `GRAMMARIA_DATA`            | `/opt/grammaria/fr`                      | Bundled Grammaria French data directory |
 | `GRAMMARIA_TIMEOUT_MS`      | `30000`                                  | Request timeout before the Grammaria child is killed and restarted |
@@ -114,9 +113,7 @@ npm run build
 | `LANGUAGETOOL_CHAR_LIMIT`   | No                 | Max characters per request                          | `40000`                                  |
 | `LT_USERNAME`               | Pro API only       | LanguageTool username (email)                       | -                                        |
 | `LT_API_KEY`                | Pro API only       | API key from account settings                       | -                                        |
-| `GRAMMAR_ENGINE`            | No                 | Default engine: `languagetool`, `grammalecte` or `grammaria` | `languagetool`                  |
-| `GRAMMALECTE_URL`           | No                 | Base URL of a running Grammalecte server            | `http://127.0.0.1:8080`                  |
-| `GRAMMALECTE_OPTIONS`       | No                 | JSON object merged over Grammalecte's defaults (NBSP checks are off by default: `{"nbsp":false}`) | - |
+| `GRAMMAR_ENGINE`            | No                 | Default engine: `languagetool`, `grammaria` or `harper` | `languagetool`                     |
 | `GRAMMARIA_BIN`             | No                 | Grammaria (`grammaria-rc`) binary used for `serve`  | `grammaria`                              |
 | `GRAMMARIA_DATA`            | No                 | Language data directory passed as `--data`          | binary default                           |
 | `GRAMMARIA_TIMEOUT_MS`      | No                 | Request timeout before the Grammaria child is killed and restarted | `30000`                 |
@@ -134,40 +131,24 @@ different grammar checkers. Pick the default for the server process with
 | Engine | `engine` value | Languages | Backend |
 | ------ | -------------- | --------- | ------- |
 | LanguageTool (default) | `languagetool` | API-dependent, `language: "auto"` detects | HTTP API (`LANGUAGETOOL_URL`) |
-| Grammalecte | `grammalecte` | French only (`auto` resolves to `fr`) | HTTP server (`GRAMMALECTE_URL`) |
 | Grammaria | `grammaria` | French only (`auto` resolves to `fr`) | `grammaria serve` child process (`GRAMMARIA_BIN`, `GRAMMARIA_DATA`) |
 | Harper | `harper` | English only: `en-US`, `en-GB`, `en-AU`, `en-CA`, `en-IN` (`auto`/`en` resolve to `en-US`) | In-process WebAssembly via the `harper.js` npm package |
 
 Capabilities differ per engine:
 
-- **Grammalecte / Grammaria / Harper** do not support `picky` or `disabled_rules`;
-  passing non-default values returns an error. Grammaria additionally accepts
-  `enabled_rules` only for the NBSP rules (`FRENCH_WHITESPACE`,
-  `FRENCH_WHITESPACE_STRICT`). Grammalecte and Grammaria accept only `auto`, `fr` and
-  `fr-*`; Harper accepts only `auto`, `en` and the English dialect codes above.
+- **Grammaria / Harper** do not support `picky` or `disabled_rules`; passing
+  non-default values returns an error. Grammaria additionally accepts `enabled_rules`
+  only for the NBSP rules (`FRENCH_WHITESPACE`, `FRENCH_WHITESPACE_STRICT`).
+  Grammaria accepts only `auto`, `fr` and `fr-*`; Harper accepts only `auto`, `en` and
+  the English dialect codes above.
 - **NBSP spacing checks are off by default on every engine.** LanguageTool and
   Grammaria skip `FRENCH_WHITESPACE` and `FRENCH_WHITESPACE_STRICT` unless the rule is
-  passed in `enabled_rules`; Grammalecte sends `options={"nbsp":false}` (override with
-  `GRAMMALECTE_OPTIONS`); Harper has no NBSP lint rule.
+  passed in `enabled_rules`; Harper has no NBSP lint rule.
 - `format: "markdown"` works on all engines. LanguageTool receives AnnotatedText;
-  Grammalecte and Grammaria get Markdown markup blanked with spaces at identical
-  offsets with matches inside markup dropped; Harper uses its own Markdown parser.
-- `structuredContent` includes an additive `engine` field (e.g. `"grammalecte"`);
+  Grammaria gets Markdown markup blanked with spaces at identical offsets with matches
+  inside markup dropped; Harper uses its own Markdown parser.
+- `structuredContent` includes an additive `engine` field (e.g. `"grammaria"`);
   `schemaVersion` stays `1.0`.
-
-### Grammalecte
-
-Run the Grammalecte server (Python 3.7+, from the official Grammalecte distribution):
-
-```bash
-python3 grammalecte-server.py --host 127.0.0.1 --port 8080
-```
-
-The adapter calls `POST /gc_text/fr`. Start the MCP server with
-`GRAMMAR_ENGINE=grammalecte` (or pass `engine: "grammalecte"` per call). NBSP typography
-checks are off by default (`options={"nbsp":false}` is sent); override Grammalecte
-options with a JSON object in `GRAMMALECTE_OPTIONS`, e.g. `{"nbsp":true}` to turn NBSP
-checking back on.
 
 ### Grammaria
 
@@ -233,7 +214,7 @@ The 3 official community Docker images referenced by LanguageTool:
 - `src/constants.ts`: `CHARACTER_LIMIT` now reads from `LANGUAGETOOL_CHAR_LIMIT` env var
 - `src/engines/languagetool.ts`: `getCredentials()` returns `null` instead of throwing when credentials are missing
 - `src/engines/languagetool.ts`: `ltPost()` only sends auth params when credentials are present
-- `src/engines/`: pluggable backends for LanguageTool, Grammalecte and Grammaria (see [Grammar engines](#grammar-engines))
+- `src/engines/`: pluggable backends for LanguageTool, Grammaria and Harper (see [Grammar engines](#grammar-engines))
 
 ---
 
@@ -330,7 +311,7 @@ Full text check with categorized suggestions and corrections.
 - `disabled_rules` - rule IDs to ignore
 - `enabled_rules` - additional rule IDs to enable
 - `format` - `plain` (default) or `markdown` (markup is skipped)
-- `engine` - optional per-call override: `languagetool`, `grammalecte`, `grammaria` or `harper`
+- `engine` - optional per-call override: `languagetool`, `grammaria` or `harper`
 
 ### `lt_check_text_summary`
 Compact one-line summary without individual details - useful for quick checks.

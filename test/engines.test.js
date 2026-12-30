@@ -92,21 +92,21 @@ const {
 
 test('parseEngineId accepts known engines and rejects unknown ones', () => {
   assert.equal(parseEngineId('languagetool'), 'languagetool');
-  assert.equal(parseEngineId('grammalecte'), 'grammalecte');
   assert.equal(parseEngineId('grammaria'), 'grammaria');
   assert.equal(parseEngineId('harper'), 'harper');
+  assert.throws(() => parseEngineId('grammalecte'), /Unbekannte Engine "grammalecte"/);
   assert.throws(() => parseEngineId('vale'), /Unbekannte Engine "vale"/);
 });
 
 test('getEngine reads GRAMMAR_ENGINE, allows per-call override and caches instances', async () => {
-  const env = { GRAMMAR_ENGINE: 'grammalecte', GRAMMALECTE_URL: 'http://127.0.0.1:9' };
+  const env = { GRAMMAR_ENGINE: 'harper' };
   const defaultEngine = getEngine(undefined, env);
-  assert.equal(defaultEngine.id, 'grammalecte');
+  assert.equal(defaultEngine.id, 'harper');
 
   const overridden = getEngine('languagetool', env);
   assert.equal(overridden.id, 'languagetool');
   assert.equal(getEngine('languagetool', env), overridden);
-  assert.equal(getEngine('grammalecte', env), defaultEngine);
+  assert.equal(getEngine('harper', env), defaultEngine);
   await closeEngines();
 });
 
@@ -196,192 +196,6 @@ test('LanguageTool engine rejects text over the character limit and sorts langua
   const languages = await engine.listLanguages();
   assert.equal(ltRequests[0].url, '/v2/languages');
   assert.deepEqual(languages.map((l) => l.longCode), ['en-US', 'de-DE']);
-});
-
-test('Grammalecte engine maps paragraphs, spelling errors and UTF-16 offsets', async () => {
-  const text = '😀 Bonjour\nUn teste ici.\nMotinconnu';
-  const paragraphPayload = {
-    program: 'grammalecte-fr',
-    version: '2.3.0',
-    lang: 'fr',
-    error: '',
-    data: [
-      {
-        iParagraph: 2,
-        lGrammarErrors: [{
-          nStart: 3,
-          nEnd: 8,
-          sRuleId: 'TEST_RULE',
-          sType: 'gram',
-          sMessage: 'Accord ?',
-          aSuggestions: ['test', 'tester'],
-        }],
-        lSpellingErrors: [],
-      },
-      {
-        iParagraph: 3,
-        lGrammarErrors: [],
-        lSpellingErrors: [{ nStart: 0, nEnd: 10, sValue: 'Motinconnu' }],
-      },
-    ],
-  };
-  const stub = await startHttpStub((entry, res) => sendJson(res, paragraphPayload));
-  const engine = createEngine('grammalecte', { GRAMMALECTE_URL: stub.url });
-
-  const result = await engine.check({ text, language: 'auto' });
-
-  assert.equal(stub.requests.length, 1);
-  assert.equal(stub.requests[0].method, 'POST');
-  assert.equal(stub.requests[0].url, '/gc_text/fr');
-  const params = new URLSearchParams(stub.requests[0].body);
-  assert.equal(params.get('text'), text);
-  assert.equal(params.get('options'), '{"nbsp":false}');
-
-  const line2Start = text.indexOf('Un teste');
-  const line3Start = text.indexOf('Motinconnu');
-  assert.equal(result.detectedLanguage, 'French');
-  assert.equal(result.detectedLanguageCode, 'fr');
-  assert.equal(result.totalMatches, 2);
-  assert.deepEqual(result.matchesByCategory, {
-    SPELLING: 1, GRAMMAR: 1, STYLE: 0, PUNCTUATION: 0, TYPOGRAPHY: 0, OTHER: 0,
-  });
-  assert.equal(result.hasCriticalIssues, true);
-
-  const grammarMatch = result.matches.find((m) => m.ruleId === 'TEST_RULE');
-  assert.equal(grammarMatch.category, 'GRAMMAR');
-  assert.equal(grammarMatch.offset, line2Start + 3);
-  assert.equal(grammarMatch.length, 5);
-  assert.equal(grammarMatch.message, 'Accord ?');
-  assert.deepEqual(grammarMatch.suggestions, ['test', 'tester']);
-  assert.equal(grammarMatch.context, 'Un teste ici.');
-  assert.equal(grammarMatch.contextHighlight, 'Un [teste] ici.');
-
-  const spellingMatch = result.matches.find((m) => m.category === 'SPELLING');
-  assert.equal(spellingMatch.ruleId, 'GRAMMALECTE_SPELLING');
-  assert.equal(spellingMatch.offset, line3Start);
-  assert.equal(spellingMatch.length, 10);
-  assert.equal(spellingMatch.contextHighlight, '[Motinconnu]');
-  assert.match(spellingMatch.message, /Motinconnu/);
-
-  assert.deepEqual(await engine.listLanguages(), [{ name: 'French', code: 'fr', longCode: 'fr' }]);
-  await stub.close();
-});
-
-test('Grammalecte sends NBSP checks off by default and accepts option overrides', async () => {
-  const stub = await startHttpStub((entry, res) => sendJson(res, { error: '', data: [] }));
-  const defaultEngine = createEngine('grammalecte', { GRAMMALECTE_URL: stub.url });
-  await defaultEngine.check({ text: 'Bonjour!', language: 'fr' });
-  assert.equal(
-    new URLSearchParams(stub.requests[0].body).get('options'),
-    '{"nbsp":false}',
-  );
-
-  const customEngine = createEngine('grammalecte', {
-    GRAMMALECTE_URL: stub.url,
-    GRAMMALECTE_OPTIONS: '{"nbsp":true,"typo":false}',
-  });
-  await customEngine.check({ text: 'Bonjour!', language: 'fr' });
-  assert.equal(
-    new URLSearchParams(stub.requests[1].body).get('options'),
-    '{"nbsp":true,"typo":false}',
-  );
-
-  assert.throws(
-    () => createEngine('grammalecte', { GRAMMALECTE_URL: stub.url, GRAMMALECTE_OPTIONS: '{bad' }),
-    /GRAMMALECTE_OPTIONS/,
-  );
-  await stub.close();
-});
-
-test('Grammalecte engine keeps offsets in the original text with CRLF and emoji', async () => {
-  const entryStub = await startHttpStub((entry, res) => {
-    const requestText = new URLSearchParams(entry.body).get('text');
-    const lines = requestText.split(/\r\n|\r|\n/);
-    const line1 = lines[0];
-    const line1Start = Array.from(line1.slice(0, line1.indexOf('teste'))).length;
-    sendJson(res, {
-      error: '',
-      data: [
-        {
-          iParagraph: 1,
-          lGrammarErrors: [{
-            nStart: line1Start,
-            nEnd: line1Start + 5,
-            sRuleId: 'EMOJI_RULE',
-            sType: 'gn',
-            sMessage: 'Accord',
-            aSuggestions: [],
-          }],
-          lSpellingErrors: [],
-        },
-        {
-          iParagraph: 2,
-          lGrammarErrors: [{
-            nStart: 0,
-            nEnd: 5,
-            sRuleId: 'CRLF_RULE',
-            sType: 'gn',
-            sMessage: 'Accord',
-            aSuggestions: [],
-          }],
-          lSpellingErrors: [],
-        },
-      ],
-    });
-  });
-  const engine = createEngine('grammalecte', { GRAMMALECTE_URL: entryStub.url });
-
-  const text = '\u{1F600} Un teste.\r\nCette \u00e9v\u00e9nement.';
-  const result = await engine.check({ text, language: 'fr-FR' });
-
-  const sent = new URLSearchParams(entryStub.requests[0].body).get('text');
-  assert.equal(sent, text);
-
-  const emojiMatch = result.matches.find((m) => m.ruleId === 'EMOJI_RULE');
-  assert.equal(emojiMatch.offset, text.indexOf('teste'));
-  assert.equal(emojiMatch.length, 5);
-  assert.equal(emojiMatch.contextHighlight, '\u{1F600} Un [teste].');
-
-  const crlfMatch = result.matches.find((m) => m.ruleId === 'CRLF_RULE');
-  assert.equal(crlfMatch.offset, text.indexOf('Cette'));
-  assert.equal(crlfMatch.length, 5);
-  assert.equal(crlfMatch.contextHighlight, '[Cette] \u00e9v\u00e9nement.');
-  await entryStub.close();
-});
-
-test('Grammalecte engine masks markdown, drops matches on markup and rejects unsupported options', async () => {
-  const stub = await startHttpStub((entry, res) => sendJson(res, {
-    error: '',
-    data: [{
-      iParagraph: 1,
-      lGrammarErrors: [
-        { nStart: 3, nEnd: 10, sRuleId: 'IN_MARKUP', sType: 'gram', sMessage: 'Code', aSuggestions: [] },
-        { nStart: 11, nEnd: 14, sRuleId: 'REAL', sType: 'typo', sMessage: 'Ici', aSuggestions: [] },
-      ],
-      lSpellingErrors: [],
-    }],
-  }));
-  const engine = createEngine('grammalecte', { GRAMMALECTE_URL: stub.url });
-
-  const source = 'Un `teste` ici.';
-  const result = await engine.check({ text: source, format: 'markdown' });
-
-  const sent = new URLSearchParams(stub.requests[0].body).get('text');
-  assert.equal(sent, 'Un         ici.');
-  assert.equal(sent.length, source.length);
-  assert.equal(result.totalMatches, 1);
-  assert.equal(result.matches[0].ruleId, 'REAL');
-  assert.equal(result.matches[0].category, 'TYPOGRAPHY');
-  assert.equal(result.matches[0].offset, 11);
-  assert.equal(result.matches[0].context, source);
-  assert.equal(result.matches[0].contextHighlight, 'Un `teste` [ici].');
-
-  await assert.rejects(engine.check({ text: 'x', picky: true }), /picky/);
-  await assert.rejects(engine.check({ text: 'x', disabledRules: ['A'] }), /disabled_rules/);
-  await assert.rejects(engine.check({ text: 'x', enabledRules: ['A'] }), /enabled_rules/);
-  await assert.rejects(engine.check({ text: 'x', language: 'de-DE' }), /nur Französisch/);
-  await assert.rejects(engine.check({ text: 'a'.repeat(40001) }), /Text zu lang/);
-  await stub.close();
 });
 
 function makeFakeGrammariaBin() {
@@ -527,33 +341,18 @@ test('Harper exposes its English dialects as languages', async () => {
   await engine.close?.();
 });
 
-test('MCP tool routes a per-call engine selection and reports it in structuredContent', { timeout: 10000 }, async (t) => {
-  const stub = await startHttpStub((entry, res) => {
-    sendJson(res, {
-      error: '',
-      data: [{
-        iParagraph: 1,
-        lGrammarErrors: [{
-          nStart: 3, nEnd: 8, sRuleId: 'TOOL_RULE', sType: 'gram', sMessage: 'Accord', aSuggestions: ['test'],
-        }],
-        lSpellingErrors: [],
-      }],
-    });
-  });
-
+test('MCP tool routes a per-call engine selection and reports it in structuredContent', { timeout: 15000 }, async (t) => {
   const child = spawn(process.execPath, [ENTRY], {
     env: {
       ...process.env,
       TRANSPORT: 'stdio',
       GRAMMAR_ENGINE: 'languagetool',
       LANGUAGETOOL_URL: 'http://127.0.0.1:9/v2',
-      GRAMMALECTE_URL: stub.url,
     },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-  t.after(async () => {
+  t.after(() => {
     if (child.exitCode === null) child.kill('SIGKILL');
-    await stub.close();
   });
 
   const messages = [];
@@ -570,7 +369,7 @@ test('MCP tool routes a per-call engine selection and reports it in structuredCo
   });
 
   const waitFor = (id) => new Promise((resolve, reject) => {
-    const deadline = Date.now() + 8000;
+    const deadline = Date.now() + 12000;
     const poll = () => {
       const hit = messages.find((m) => m.id === id);
       if (hit) return resolve(hit);
@@ -593,16 +392,14 @@ test('MCP tool routes a per-call engine selection and reports it in structuredCo
     jsonrpc: '2.0',
     id: 2,
     method: 'tools/call',
-    params: { name: 'lt_check_text', arguments: { text: 'Un teste.', engine: 'grammalecte' } },
+    params: { name: 'lt_check_text', arguments: { text: 'She go to the store.', engine: 'harper' } },
   });
   const response = await waitFor(2);
 
   assert.equal(response.result.isError, undefined);
-  assert.equal(response.result.structuredContent.engine, 'grammalecte');
+  assert.equal(response.result.structuredContent.engine, 'harper');
   assert.equal(response.result.structuredContent.schemaVersion, '1.0');
   assert.equal(response.result.structuredContent.totalMatches, 1);
-  assert.equal(response.result.structuredContent.matches[0].ruleId, 'TOOL_RULE');
-  assert.match(response.result.content[0].text, /\[teste\]/);
-  assert.equal(stub.requests.length, 1);
-  assert.equal(stub.requests[0].url, '/gc_text/fr');
+  assert.equal(response.result.structuredContent.matches[0].ruleId, 'HARPER_AGREEMENT');
+  assert.match(response.result.content[0].text, /She \[go\] to the store\./);
 });
